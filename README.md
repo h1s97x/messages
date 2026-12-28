@@ -144,3 +144,7 @@ app/src/main/res/
 - **界面未实测**、**未做 UI 自动化测试**：43 个单测只覆盖纯 Kotlin 的 domain、data 装配器与本地叠加层。
 - **图标为占位**：`zenkit-app-icons.zip` 中没有 `messages` 资产，当前为矢量占位自适应图标。
 - **签名与发布**：仅 debug 构建，发布签名与 CI、远端仓库稍后统一处理。
+
+## 许可证
+
+本项目以 [Apache License 2.0](LICENSE) 授权。

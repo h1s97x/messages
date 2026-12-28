@@ -28,7 +28,7 @@ The format is based on Keep a Changelog.
   - `SentOverlay`：非默认短信应用发出的短信保存在进程内本地叠加层，让聊天页与会话列表即时可见；同时对已打开会话乐观清除未读（仅进程内）。
   - `MessagesViewModel`：单根状态机，管理权限、会话列表、聊天、搜索防抖、发送、长按操作面板、确认弹窗与 Snackbar 事件。
 - 单元测试 43 个（8 个文件）：`PhoneNumberTest` 6、`ConversationDisplayTest` 5、`MessageTimeTest` 5、`SmsSegmentsTest` 5、`SmsRulesTest` 2、`ConversationSearchTest` 5（以上 domain 共 28）、`SmsAssemblerTest` 9、`SentOverlayTest` 6。
-- 文档：`README.md`、`CHANGELOG.md`、`TODO.md`。
+- 文档：`README.md`、`CHANGELOG.md`、`TODO.md`、`LICENSE`（Apache License 2.0）。
 
 ### Verified
 
