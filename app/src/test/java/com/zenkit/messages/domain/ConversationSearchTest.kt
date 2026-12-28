@@ -73,7 +73,7 @@ class ConversationSearchTest {
 
     @Test
     fun likePatternEscapesWildcards() {
-        assertEquals("%100%\\%%", SearchQuery.likePattern("100%"))
+        assertEquals("%100\\%%", SearchQuery.likePattern("100%"))
         assertEquals("%a\\_b%", SearchQuery.likePattern("a_b"))
         assertEquals("%c\\\\d%", SearchQuery.likePattern("c\\d"))
         assertTrue(SearchQuery.likePattern("短信").startsWith("%"))
