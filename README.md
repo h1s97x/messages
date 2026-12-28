@@ -53,7 +53,7 @@
 - ViewModel：`lifecycle-viewmodel-compose` 2.10.0 + `lifecycle-runtime-compose`（`collectAsStateWithLifecycle`）
 - 共享设计系统：`com.zenkit:common` 0.1.0（本仓库不修改，通过 `-PzenkitCommonPath=F:/code/h1s97x/zenkit-common` 以 composite build 引用；复用 `ZenKitTheme`、`ZenKitColors`、`ZenKitShapes`）
 - 依赖原则：除 Compose / AndroidX / `zenkit-common` 外不引入额外三方库；测试只用 `kotlin("test-junit")`；无 GMS、Firebase、广告或统计 SDK
-- 图标：`zenkit-app-icons.zip` 中没有 `messages` 这套资产，当前使用简洁占位自适应图标（矢量前景 `drawable/ic_launcher_foreground.xml` + 背景色 `values/colors.xml`，由 `mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 引用），待正式图标提供后替换
+- 图标：接入 ZenKit v2 统一应用图标（`zenkit-app-icons-v2` 的 `messages`，湖光青主色 `#12A6C9`，白色对话气泡）——自适应层为 `mipmap-xxxhdpi/ic_launcher_foreground.png` + `ic_launcher_background.png`（432×432），由 `mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 引用；另含 mdpi–xxxhdpi（48 / 72 / 96 / 144 / 192 px）的 `ic_launcher.png` / `ic_launcher_round.png` 传统兜底 PNG；`AndroidManifest.xml` 的 `android:icon` / `android:roundIcon` 分别指向 `@mipmap/ic_launcher` / `@mipmap/ic_launcher_round`
 
 ## 模块与目录
 
@@ -99,10 +99,10 @@ app/src/test/java/com/zenkit/messages/
   ui/SentOverlayTest.kt               6 个用例：号码键、消息合并排序、会话摘要更新、新增会话、旧叠加层不改摘要、空叠加层
 app/src/main/res/
   values/strings.xml       应用名「短信」
-  values/colors.xml        占位图标背景色
   values/themes.xml        无 ActionBar 的启动主题
-  drawable/ic_launcher_foreground.xml  占位矢量前景
-  mipmap-anydpi-v26/       自适应图标（ic_launcher / ic_launcher_round）
+  mipmap-anydpi-v26/       自适应图标（ic_launcher / ic_launcher_round，引用 PNG 前景与背景层）
+  mipmap-mdpi ~ xxxhdpi/   传统兜底图标 ic_launcher.png / ic_launcher_round.png（48 / 72 / 96 / 144 / 192 px）
+  mipmap-xxxhdpi/          自适应前景 ic_launcher_foreground.png 与背景 ic_launcher_background.png（432×432）
 ```
 
 ## 构建与测试
@@ -120,8 +120,8 @@ app/src/main/res/
 ## 验证结果
 
 - `:app:testDebugUnitTest`：**43 个测试全部通过**（8 个测试文件：domain 28、data 9、ui 6，BUILD SUCCESSFUL）。
-- `:app:assembleDebug`：**构建成功**，APK 为 `app/build/outputs/apk/debug/app-debug.apk`，10,512,765 字节（约 10.0 MB，debug 签名）。
-- `aapt2 dump badging`：包名 `com.zenkit.messages`、版本 0.1.0 (1)、应用名「短信」、权限为 `READ_SMS` / `SEND_SMS` / `RECEIVE_SMS` / `READ_CONTACTS`，自适应图标指向 `mipmap-anydpi-v26/ic_launcher.xml`。
+- `:app:assembleDebug`：**构建成功**，APK 为 `app/build/outputs/apk/debug/app-debug.apk`，10,984,386 字节（约 10.5 MB，debug 签名）。
+- `aapt2 dump badging`：包名 `com.zenkit.messages`、版本 0.1.0 (1)、应用名「短信」、权限为 `READ_SMS` / `SEND_SMS` / `RECEIVE_SMS` / `READ_CONTACTS`，自适应图标指向 `mipmap-anydpi-v26/ic_launcher.xml`；APK 内已打包自适应前景 / 背景 PNG 与五档密度传统兜底 PNG。
 - 模拟器（`emulator-5554`，Android 16 / API 36）：
   - 已安装 debug APK，启动 `MainActivity` 成功（系统日志显示 `Displayed com.zenkit.messages/.MainActivity`），logcat 无崩溃记录。
   - 已通过 `pm grant` 授予四项权限后再次启动成功，无崩溃。
@@ -142,7 +142,7 @@ app/src/main/res/
 - **搜索限制**：正文搜索为 SQLite `LIKE`（仅匹配 `BODY`，最多 50 条，无分页）；点击消息命中只会打开所在会话，不会定位或高亮具体短信。
 - **性能未验证**：会话列表一次性读取全部系统短信后在内存归并，未做分页；大数据量下的耗时与内存占用未测。
 - **界面未实测**、**未做 UI 自动化测试**：43 个单测只覆盖纯 Kotlin 的 domain、data 装配器与本地叠加层。
-- **图标为占位**：`zenkit-app-icons.zip` 中没有 `messages` 资产，当前为矢量占位自适应图标。
+- **桌面图标未目视核对**：新图标已打包进 APK 并通过资源引用检查，但未在桌面/圆形、圆角、水滴遮罩下截图确认。
 - **签名与发布**：仅 debug 构建，发布签名与 CI、远端仓库稍后统一处理。
 
 ## 许可证

@@ -14,8 +14,9 @@
 - [ ] **界面与交互实测**
   - 当前仅验证了安装与启动无崩溃；会话列表 / 聊天渲染、发送短信、新建会话、搜索、长按复制/删除、权限弹窗、深色模式、横竖屏切换均未在模拟器或真机上人工验证（本次模拟器被并行任务占用，前台被反复抢走）。
   - 补充验证：授予/拒绝/重新授权/前往系统设置；无短信空状态；大短信量列表；中文与 emoji 分段提示与实际分条一致。
-- [ ] **图标替换为正式资产**
-  - `F:/code/h1s97x/zenkit-app-icons.zip` 中没有 `messages` 资产，当前使用占位矢量自适应图标；正式图标到位后按其它 ZenKit App 的 `ic_launcher_foreground.png` + `ic_launcher_background.png` PNG 图层方式替换，并移除占位 `drawable/ic_launcher_foreground.xml` 与 `values/colors.xml`。
+- [x] **图标替换为正式资产（已完成）**
+  - 已接入 `F:/code/h1s97x/zenkit-app-icons-v2/` 的 `messages` 图标：`mipmap-xxxhdpi/ic_launcher_foreground.png` + `ic_launcher_background.png` 作为自适应层，mdpi–xxxhdpi 的 `ic_launcher.png` / `ic_launcher_round.png` 作为传统兜底，并移除占位 `drawable/ic_launcher_foreground.xml` 与 `values/colors.xml`。
+  - 剩余：未在桌面 / 圆形、圆角、水滴遮罩下截图目视核对新图标（仅打包与资源引用检查通过）；v2 资产未提供 monochrome 层，未接入 API 33+ 主题图标。
 - [ ] **发布签名、远端仓库与 CI**
   - 当前仅有 debug 构建（AGP 默认 debug 签名）；按要求未创建/连接远端仓库、未 push，签名配置稍后统一处理。
 

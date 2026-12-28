@@ -9,7 +9,7 @@ The format is based on Keep a Changelog.
 ### Added
 
 - 仓库骨架：单模块 Android app（`com.zenkit.messages`），Kotlin 2.4.21 + Compose 1.7.8 + Material 3 1.4.0 + AGP 9.4.1 + Gradle 9.8.2，compileSdk / targetSdk 36、minSdk 26、JVM 17；以 composite build 引用 `zenkit-common`；声明 `READ_SMS`、`SEND_SMS`、`RECEIVE_SMS`、`READ_CONTACTS`（无 `INTERNET`）；应用名「短信」。
-- 占位自适应图标：矢量前景 `drawable/ic_launcher_foreground.xml` + `values/colors.xml` 背景色，`mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 引用（`zenkit-app-icons.zip` 中没有 `messages` 资产）。
+- 接入 ZenKit v2 统一应用图标（`zenkit-app-icons-v2` 的 `messages`，湖光青 `#12A6C9`）：`mipmap-xxxhdpi/ic_launcher_foreground.png` + `ic_launcher_background.png`（432×432）作为自适应前景 / 背景层，`mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 引用；由完整图标 `messages.png` 缩放生成 mdpi–xxxhdpi 的 `ic_launcher.png` / `ic_launcher_round.png` 传统兜底（48 / 72 / 96 / 144 / 192 px）；Manifest 的 `android:icon` / `android:roundIcon` 指向 `@mipmap/ic_launcher` / `@mipmap/ic_launcher_round`；移除占位图标（`drawable/ic_launcher_foreground.xml`、`values/colors.xml`）。
 - `domain/` 纯 Kotlin 层：
   - `SmsMessage` / `ConversationSummary` / `MessageSearchHit` / `SmsDirection` 模型。
   - `PhoneNumber`：归一化、去中国区号 `0086` / `86`、3-4-4 与区号格式化、展示回退「未知号码」、查询写法变体、5–15 位合法性校验。
@@ -33,8 +33,8 @@ The format is based on Keep a Changelog.
 ### Verified
 
 - `:app:testDebugUnitTest`：43 个测试全部通过。
-- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，10,512,765 字节（约 10.0 MB）。
-- `aapt2 dump badging`：包名 `com.zenkit.messages`、版本 0.1.0 (1)、应用名「短信」、权限仅 `READ_SMS` / `SEND_SMS` / `RECEIVE_SMS` / `READ_CONTACTS`、自适应图标指向 `mipmap-anydpi-v26/ic_launcher.xml`。
+- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，10,984,386 字节（约 10.5 MB）。
+- `aapt2 dump badging`：包名 `com.zenkit.messages`、版本 0.1.0 (1)、应用名「短信」、权限仅 `READ_SMS` / `SEND_SMS` / `RECEIVE_SMS` / `READ_CONTACTS`、自适应图标指向 `mipmap-anydpi-v26/ic_launcher.xml`；APK 内含自适应前景 / 背景 PNG 与五档密度传统兜底 PNG。
 - 模拟器 `emulator-5554`（Android 16 / API 36）：安装 debug APK 并启动 `MainActivity` 成功，logcat 无崩溃；通过 `pm grant` 授予权限后再次启动成功。**界面与交互流程未完成实测**（模拟器被并行任务频繁抢占前台）。
 
 ### Not yet verified / Known limitations
