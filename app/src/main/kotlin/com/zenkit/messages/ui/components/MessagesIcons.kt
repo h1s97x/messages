@@ -1,0 +1,179 @@
+package com.zenkit.messages.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+enum class MessagesIconKind {
+    Back,
+    Plus,
+    Search,
+    Close,
+    Send,
+    Delete,
+    Copy,
+    Refresh,
+    Message,
+    Check,
+}
+
+/** 与 ZenKit 其他应用一致的线性图标，全部用 Canvas 绘制，不依赖图标库。 */
+@Composable
+fun MessagesIcon(
+    kind: MessagesIconKind,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color,
+    strokeWidth: Dp = 2.dp,
+) {
+    val semanticsModifier = if (contentDescription != null) {
+        Modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        Modifier
+    }
+    Canvas(
+        modifier = modifier
+            .size(24.dp)
+            .then(semanticsModifier),
+    ) {
+        val scale = size.minDimension / 24f
+        val stroke = strokeWidth.toPx()
+        fun pt(x: Float, y: Float) = Offset(x * scale, y * scale)
+        val lineStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        when (kind) {
+            MessagesIconKind.Back -> {
+                val path = Path().apply {
+                    moveTo(14.5f * scale, 5f * scale)
+                    lineTo(7.5f * scale, 12f * scale)
+                    lineTo(14.5f * scale, 19f * scale)
+                }
+                drawPath(path, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.Plus -> {
+                drawLine(tint, pt(12f, 5f), pt(12f, 19f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(5f, 12f), pt(19f, 12f), stroke, StrokeCap.Round)
+            }
+
+            MessagesIconKind.Search -> {
+                drawCircle(tint, radius = 6f * scale, center = pt(10.5f, 10.5f), style = lineStyle)
+                drawLine(tint, pt(15.1f, 15.1f), pt(19.3f, 19.3f), stroke, StrokeCap.Round)
+            }
+
+            MessagesIconKind.Close -> {
+                drawLine(tint, pt(6f, 6f), pt(18f, 18f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(18f, 6f), pt(6f, 18f), stroke, StrokeCap.Round)
+            }
+
+            MessagesIconKind.Send -> {
+                val plane = Path().apply {
+                    moveTo(3.6f * scale, 11.2f * scale)
+                    lineTo(20.2f * scale, 4.2f * scale)
+                    lineTo(14.2f * scale, 20.2f * scale)
+                    lineTo(11.4f * scale, 13.2f * scale)
+                    close()
+                }
+                drawPath(plane, color = tint, style = lineStyle)
+                drawLine(tint, pt(11.4f, 13.2f), pt(20.2f, 4.2f), stroke, StrokeCap.Round)
+            }
+
+            MessagesIconKind.Delete -> {
+                drawLine(tint, pt(5f, 7f), pt(19f, 7f), stroke, StrokeCap.Round)
+                val handle = Path().apply {
+                    moveTo(9.5f * scale, 7f * scale)
+                    lineTo(9.5f * scale, 5.4f * scale)
+                    cubicTo(9.5f * scale, 4.6f * scale, 10.1f * scale, 4f * scale, 10.9f * scale, 4f * scale)
+                    lineTo(13.1f * scale, 4f * scale)
+                    cubicTo(13.9f * scale, 4f * scale, 14.5f * scale, 4.6f * scale, 14.5f * scale, 5.4f * scale)
+                    lineTo(14.5f * scale, 7f * scale)
+                }
+                drawPath(handle, color = tint, style = lineStyle)
+                val bin = Path().apply {
+                    moveTo(6.5f * scale, 7f * scale)
+                    lineTo(7.4f * scale, 18.6f * scale)
+                    cubicTo(7.45f * scale, 19.4f * scale, 8.1f * scale, 20f * scale, 8.9f * scale, 20f * scale)
+                    lineTo(15.1f * scale, 20f * scale)
+                    cubicTo(15.9f * scale, 20f * scale, 16.55f * scale, 19.4f * scale, 16.6f * scale, 18.6f * scale)
+                    lineTo(17.5f * scale, 7f * scale)
+                }
+                drawPath(bin, color = tint, style = lineStyle)
+                drawLine(tint, pt(10f, 10.5f), pt(10f, 16.2f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(14f, 10.5f), pt(14f, 16.2f), stroke, StrokeCap.Round)
+            }
+
+            MessagesIconKind.Copy -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(8.4f, 8.4f),
+                    size = Size(11f * scale, 11.6f * scale),
+                    cornerRadius = CornerRadius(2.4f * scale, 2.4f * scale),
+                    style = lineStyle,
+                )
+                val back = Path().apply {
+                    moveTo(5.6f * scale, 15.6f * scale)
+                    lineTo(5.6f * scale, 6.6f * scale)
+                    cubicTo(5.6f * scale, 5.2f * scale, 6.6f * scale, 4.2f * scale, 8f * scale, 4.2f * scale)
+                    lineTo(15.2f * scale, 4.2f * scale)
+                }
+                drawPath(back, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.Refresh -> {
+                drawArc(
+                    color = tint,
+                    startAngle = -60f,
+                    sweepAngle = 290f,
+                    useCenter = false,
+                    topLeft = pt(4.4f, 4.4f),
+                    size = Size(15.2f * scale, 15.2f * scale),
+                    style = lineStyle,
+                )
+                val arrow = Path().apply {
+                    moveTo(15.2f * scale, 3.6f * scale)
+                    lineTo(19.4f * scale, 4.4f * scale)
+                    lineTo(18.4f * scale, 8.4f * scale)
+                }
+                drawPath(arrow, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.Message -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(3.5f, 4.5f),
+                    size = Size(17f * scale, 12.5f * scale),
+                    cornerRadius = CornerRadius(3.2f * scale, 3.2f * scale),
+                )
+                val tail = Path().apply {
+                    moveTo(7f * scale, 16f * scale)
+                    lineTo(7f * scale, 20.2f * scale)
+                    lineTo(11.4f * scale, 16f * scale)
+                    close()
+                }
+                drawPath(tail, color = tint)
+            }
+
+            MessagesIconKind.Check -> {
+                val path = Path().apply {
+                    moveTo(5f * scale, 12.5f * scale)
+                    lineTo(10f * scale, 17.5f * scale)
+                    lineTo(19f * scale, 7.5f * scale)
+                }
+                drawPath(path, color = tint, style = lineStyle)
+            }
+        }
+    }
+}
