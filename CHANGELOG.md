@@ -4,6 +4,41 @@ All notable changes to ZenKit Messages will be documented in this file.
 
 The format is based on Keep a Changelog.
 
+## [0.2.0] — 2026-12-29
+
+### Added
+
+- 主题：`MessagesPalette` 新增 `onDanger`、`shimmerBase`、`shimmerHighlight` 语义色；`MessagesShapes` 新增 `Card`（22dp）、`CardSmall`（18dp）、`Sheet`（顶部 28dp）、`Control`（16dp）、`Menu`（20dp）、`Bubble`（18dp）；字体层级按 v2 标准统一；新增 `values/colors.xml`、`values-night/colors.xml`、`values-night/themes.xml`，修复深色模式冷启动白闪。
+- 动效基础组件 `MessagesMotion.kt`：`MessagesHaptics`（轻点 / 选择 / 长按 / 确认 / 拒绝触感）、`Modifier.pressScale` 按压缩放回弹、`Reveal` 错峰入场。
+- 会话列表：8 行流光骨架加载态；标题栏随滚动折叠、标题与搜索框 `AnimatedContent` 交替；会话行按 2dp 间隙分组圆角（首尾 20dp）并按序号错峰入场；搜索结果按「会话」「消息内容」分组卡片展示；搜索框聚焦描边、清除按钮缩放显隐；空态 / 失败态使用 78dp 渐变状态徽标与带按压缩放的胶囊按钮。
+- 聊天页：发出 / 收到气泡流光骨架；气泡首次出现错峰淡入上移；输入区与收件人框聚焦高亮描边；发送按钮颜色 / 缩放过渡与加载图标切换；分段提示以展开 / 收起动画出现；空态 / 失败态统一为状态徽标 + 胶囊按钮。
+- 页面与弹层动效：会话列表 ↔ 聊天页水平推入 / 滑出 + 淡入淡出过渡；长按操作面板改为底部弹出（28dp 顶圆角、拖拽条、图标徽标、遮罩淡入、弹簧上滑与下滑退场）；确认弹窗升级为 28dp 圆角 + 语义色图标徽标 + 胶囊按钮；权限检查页改为双环扩散脉冲；权限引导页主视觉渐变阴影与内容按 40ms 错峰入场。
+- 搜索结果定位：点击「消息内容」命中项后打开所在会话并滚动到目标短信（上方保留一条上下文），目标气泡描边高亮后淡出；新增纯函数 `ChatScrollTarget` 与 6 个单元测试。
+
+### Changed
+
+- 会话列表、聊天页、权限页主要按钮与可点击行统一加入按压缩放与触感反馈。
+- 发送短信后不再主动收起键盘，连续发送时输入框保持焦点。
+
+### Fixed
+
+- 修复深色模式下 Snackbar 容器与文字对比不足的问题（改为 `surfaceAlt` / `text`）。
+- 修复深色模式冷启动窗口背景为浅色导致的闪白。
+- 修复点击消息搜索结果只打开会话、无法定位到具体短信的问题。
+
+### Verified
+
+- `:app:testDebugUnitTest`：49 个测试全部通过（9 个文件；新增 `ChatScrollTargetTest` 6 个）。
+- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，10,755,586 字节（约 10.26 MB）。
+- `aapt2 dump badging`：包名 `com.zenkit.messages`、版本 0.2.0 (2)、应用名「短信」、权限仍仅 `READ_SMS` / `SEND_SMS` / `RECEIVE_SMS` / `READ_CONTACTS`。
+- 按本轮安排仅做代码、单元测试与构建，**未启动模拟器 / AVD / 真机实测**；新增与调整的视觉动效、深色模式、横竖屏与输入法适配均未在设备上目视核对。
+
+### Not yet verified / Known limitations
+
+- 前端视觉与动效尚未上机核对（留待后续统一实测安排）。
+- 未成为默认短信应用：已发送记录落库、删除、改写已读位受系统限制并已降级处理（详见 `TODO.md`）。
+- 不支持多 SIM 选择、MMS、草稿持久化、发送 / 送达回执、通知提醒；发布签名与 release 构建待统一处理。
+
 ## [0.1.0] — 2026-12-28
 
 ### Added

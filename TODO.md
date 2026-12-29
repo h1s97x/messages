@@ -11,14 +11,16 @@
     - 发送后尝试 `resolver.insert(Telephony.Sms.Sent.CONTENT_URI, …)`，非默认应用会被系统拒绝（`persisted = false`）；此时短信记入进程内 `SentOverlay`，界面即时可见，但**重启应用后消失**，其他短信应用也看不到记录。
     - 删除会话 / 删除单条短信依赖系统允许写入，否则提示「删除失败：需要将本应用设为默认短信应用」；仅存在于本地叠加层的会话可直接从本地删除。
     - 打开会话时尝试 `resolver.update` 将 `READ` / `SEEN` 置 1，失败则静默；界面仅在当前进程内乐观清除未读，系统库未读位不变，重启后未读角标会重新出现。
-- [ ] **界面与交互实测**
-  - 当前仅验证了安装与启动无崩溃；会话列表 / 聊天渲染、发送短信、新建会话、搜索、长按复制/删除、权限弹窗、深色模式、横竖屏切换均未在模拟器或真机上人工验证（本次模拟器被并行任务占用，前台被反复抢走）。
-  - 补充验证：授予/拒绝/重新授权/前往系统设置；无短信空状态；大短信量列表；中文与 emoji 分段提示与实际分条一致。
+- [ ] **界面与交互实测（未开始，留待统一实测安排）**
+  - 0.1.0 仅验证过安装与启动无崩溃；0.2.0 按本轮安排只做代码、单测与构建，未启动模拟器 / 真机。
+  - 待上机核对：会话列表 / 聊天渲染、发送短信、新建会话、搜索、长按操作面板复制 / 删除、确认弹窗、权限弹窗（授予 / 拒绝 / 重新授权 / 前往系统设置）、无短信空状态、大短信量列表、中文与 emoji 分段提示与实际分条一致。
+  - 0.2.0 新增前端效果均未目视核对：配色层次与圆角、按压缩放与触感、列表 / 气泡错峰入场、骨架流光、折叠标题、底部操作面板与弹窗动效、页面过渡、深色模式（含冷启动窗口背景）、横竖屏 / 字体缩放 / 输入法弹出时输入框位置、搜索结果定位与高亮。
 - [x] **图标替换为正式资产（已完成）**
   - 已接入 `F:/code/h1s97x/zenkit-app-icons-v2/` 的 `messages` 图标：`mipmap-xxxhdpi/ic_launcher_foreground.png` + `ic_launcher_background.png` 作为自适应层，mdpi–xxxhdpi 的 `ic_launcher.png` / `ic_launcher_round.png` 作为传统兜底，并移除占位 `drawable/ic_launcher_foreground.xml` 与 `values/colors.xml`。
   - 剩余：未在桌面 / 圆形、圆角、水滴遮罩下截图目视核对新图标（仅打包与资源引用检查通过）；v2 资产未提供 monochrome 层，未接入 API 33+ 主题图标。
-- [ ] **发布签名、远端仓库与 CI**
-  - 当前仅有 debug 构建（AGP 默认 debug 签名）；按要求未创建/连接远端仓库、未 push，签名配置稍后统一处理。
+- [ ] **发布签名与 release 构建**
+  - 当前仅有 debug 构建（AGP 默认 debug 签名）；发布签名配置（keystore、`signingConfigs`、release 构建验证）待统一处理。
+  - 远端仓库 `origin` 已配置、CI 配置 `.cnb.yml` 已存在；按要求本轮未 push。
 
 ## 功能缺口
 
@@ -43,7 +45,6 @@
 - [ ] **搜索限制**
   - 会话过滤在内存中进行（联系人姓名、号码片段、摘要），仅简单子串匹配，不支持拼音首字母。
   - 正文搜索使用 SQLite `LIKE … ESCAPE '\'`，只匹配 `BODY` 列，不搜号码/联系人姓名；大小写不敏感由 SQLite 决定；最多返回 50 条，无分页与「加载更多」。
-  - 点击「消息内容」命中只打开所在会话（最近一条或已有 thread），不会滚动定位到该条短信，也不高亮。
 - [ ] **会话加载与性能**
   - `loadConversations()` 一次性查询系统全部短信（除草稿）并在内存按 `thread_id` 归并，无分页、无缓存；短信数量大时首屏耗时与内存占用会上升，未做性能测试与优化。
   - 会话归并键：有 `THREAD_ID` 按 `t:<thread_id>` 分组；缺少 `THREAD_ID` 的历史数据按规范化号码 `a:<号码>` 分组；既无 `THREAD_ID` 又无号码的按原始地址分组。跨 thread 的同一号码不会被合并成同一会话。
@@ -59,14 +60,14 @@
   - `MessagesPermissions.openAppSettings()` 在部分定制系统没有应用详情页时静默失败（无提示）。
   - 未处理权限在运行中被系统收回（如系统设置里关闭）——除下一次查询抛 `SecurityException` 时回到拒绝引导页外，无主动监听。
 - [ ] **界面与体验未验证项**
-  - 深色配色、小屏 / 大屏 / 横屏 / 分屏适配、字体缩放、无障碍朗读（图标 `contentDescription` 仅覆盖主要按钮）、输入法弹出时输入框位置未在设备上核对。
+  - 0.2.0 的视觉与动效、深色配色、小屏 / 大屏 / 横屏 / 分屏适配、字体缩放、无障碍朗读（图标 `contentDescription` 仅覆盖主要按钮）、输入法弹出时输入框位置均未在设备上核对。
   - 新短信到达时若用户正在搜索，刷新会保留关键词并重算过滤，但不会自动清除正在进行的搜索任务；未做竞态测试。
 - [ ] **测试覆盖**
-  - 43 个单测只覆盖 `domain/`（28）、`data/SmsAssembler`（9）、`ui/SentOverlay`（6）；`SystemMessagesRepository`（ContentResolver / SmsManager 调用）、`MessagesViewModel`（状态机与协程）没有单测（未引入 Robolectric / MockK 等额外测试依赖），也没有 Compose UI 测试。
+  - 49 个单测只覆盖 `domain/`（28）、`data/SmsAssembler`（9）、`ui/SentOverlay`（6）、`ui/ChatScrollTarget`（6）；`SystemMessagesRepository`（ContentResolver / SmsManager 调用）、`MessagesViewModel`（状态机与协程）没有单测（未引入 Robolectric / MockK 等额外测试依赖），也没有 Compose UI 测试。
 
 ## 工程与发布
 
 - [ ] 发布签名配置（keystore、`signingConfigs`、release 构建验证）。
-- [ ] 创建远端仓库并推送（按要求本次未做）。
-- [ ] CI（`.cnb.yml` 等）与版本号独立提交（`chore(release): 升级至 x.y.z`）。
-- [ ] 将可复用能力下沉到 `zenkit-common`（本次未修改共享库）：语义色板（`surfaceAlt` / `accentSoft` / `danger` 等）、Canvas 图标集、确认弹窗与操作面板等公共组件可在出现复用时再统一。
+- [x] 远端仓库与 CI 配置（`origin`、`.cnb.yml` 已存在；按要求未 push）。
+- [x] 版本号独立提交（`chore(release): 升级至 0.2.0`）。
+- [ ] 将可复用能力下沉到 `zenkit-common`（本次未修改共享库）：语义色板（`surfaceAlt` / `accentSoft` / `danger` / `shimmer` 等）、`pressScale` / `Reveal` / 触感封装、底部操作面板与确认弹窗等公共组件可在出现复用时再统一。
