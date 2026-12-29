@@ -1,13 +1,37 @@
 package com.zenkit.messages.ui.screen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,17 +45,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,9 +66,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -61,17 +94,36 @@ import com.zenkit.messages.ui.MessagesViewModel
 import com.zenkit.messages.ui.components.ConversationAvatar
 import com.zenkit.messages.ui.components.MessagesIcon
 import com.zenkit.messages.ui.components.MessagesIconKind
+import com.zenkit.messages.ui.components.pressScale
+import com.zenkit.messages.ui.components.rememberMessagesHaptics
 import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
 import java.time.ZoneId
+import kotlinx.coroutines.delay
+
+private enum class ListHeaderMode { TITLE, SEARCH }
+
+private enum class ListContentState { LOADING, ERROR, EMPTY, RESULTS, LIST }
+
+private fun conversationKey(conversation: ConversationSummary): String =
+    conversation.threadId?.let { "thread-$it" } ?: "address-${conversation.address}-${conversation.date}"
+
+private fun groupedShape(index: Int, count: Int): Shape = RoundedCornerShape(
+    topStart = if (index == 0) 20.dp else 4.dp,
+    topEnd = if (index == 0) 20.dp else 4.dp,
+    bottomStart = if (index == count - 1) 20.dp else 4.dp,
+    bottomEnd = if (index == count - 1) 20.dp else 4.dp,
+)
 
 @Composable
 fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
     val palette = LocalMessagesPalette.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val haptics = rememberMessagesHaptics()
     var searching by rememberSaveable { mutableStateOf(false) }
     val zone = remember { ZoneId.systemDefault() }
     val now = remember(state.conversations) { System.currentTimeMillis() }
+    val listState = rememberLazyListState()
 
     val closeSearch: () -> Unit = {
         searching = false
@@ -84,6 +136,18 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
         if (!searching && state.query.isNotEmpty()) viewModel.clearQuery()
     }
 
+    val collapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
+        }
+    }
+    val headerMode = if (searching) ListHeaderMode.SEARCH else ListHeaderMode.TITLE
+
+    // 会话内只播放一次入场动效的已出现会话 key（普通集合，避免触发额外重组）
+    val animatedIds = remember { hashSetOf<String>() }
+    var fabShown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { fabShown = true }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Column(
@@ -92,113 +156,131 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                     .statusBarsPadding()
                     .padding(horizontal = 20.dp),
             ) {
-                if (searching) {
-                    SearchField(
-                        query = state.query,
-                        onQueryChange = viewModel::onQueryChange,
-                        onClose = closeSearch,
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "短信",
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = palette.text,
-                            )
-                            Text(
-                                text = "共 ${state.totalCount} 个会话 · ${state.unreadCount} 个未读",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.muted,
-                            )
-                        }
-                        HeaderIconButton(
-                            icon = MessagesIconKind.Refresh,
-                            description = "刷新短信",
-                            onClick = viewModel::refresh,
+                AnimatedContent(
+                    targetState = headerMode,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 5 }) togetherWith
+                            (fadeOut(tween(120)) + slideOutVertically(tween(160)) { -it / 6 })
+                    },
+                    label = "listHeader",
+                ) { mode ->
+                    when (mode) {
+                        ListHeaderMode.TITLE -> TitleHeader(
+                            totalCount = state.totalCount,
+                            unreadCount = state.unreadCount,
+                            collapsed = collapsed,
+                            onRefresh = {
+                                haptics.tick()
+                                viewModel.refresh()
+                            },
+                            onSearch = {
+                                haptics.tick()
+                                searching = true
+                            },
                         )
-                        Spacer(Modifier.width(8.dp))
-                        HeaderIconButton(
-                            icon = MessagesIconKind.Search,
-                            description = "搜索短信",
-                            onClick = { searching = true },
+
+                        ListHeaderMode.SEARCH -> SearchHeader(
+                            query = state.query,
+                            onQueryChange = viewModel::onQueryChange,
+                            onClose = closeSearch,
                         )
                     }
                 }
+
+                val dividerAlpha by animateFloatAsState(
+                    targetValue = if (collapsed && !searching) 1f else 0f,
+                    animationSpec = tween(200),
+                    label = "headerDivider",
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .height(1.dp)
+                        .graphicsLayer { alpha = dividerAlpha }
+                        .background(palette.hairline),
+                )
+            }
+
+            val contentState = when {
+                state.loading && state.conversations.isEmpty() -> ListContentState.LOADING
+                state.error != null && state.conversations.isEmpty() -> ListContentState.ERROR
+                state.queryActive -> ListContentState.RESULTS
+                state.conversations.isEmpty() -> ListContentState.EMPTY
+                else -> ListContentState.LIST
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .padding(top = 8.dp),
+                    .weight(1f),
             ) {
-                when {
-                    state.loading && state.conversations.isEmpty() -> {
-                        ListCenteredState {
-                            CircularProgressIndicator(color = palette.accent, strokeWidth = 3.dp)
-                            Spacer(Modifier.height(14.dp))
-                            Text("正在读取短信…", style = MaterialTheme.typography.bodyMedium, color = palette.muted)
-                        }
-                    }
+                AnimatedContent(
+                    targetState = contentState,
+                    transitionSpec = {
+                        fadeIn(tween(240)) togetherWith fadeOut(tween(140))
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "listContent",
+                ) { target ->
+                    Box(Modifier.fillMaxSize()) {
+                        when (target) {
+                            ListContentState.LOADING -> LoadingSkeleton()
 
-                    state.error != null && state.conversations.isEmpty() -> {
-                        ListCenteredState {
-                            StateBadge(MessagesIconKind.Message)
-                            Spacer(Modifier.height(14.dp))
-                            Text("读取短信失败", style = MaterialTheme.typography.titleMedium, color = palette.text)
-                            Spacer(Modifier.height(6.dp))
-                            Text(state.error, style = MaterialTheme.typography.bodyMedium, color = palette.muted)
-                            Spacer(Modifier.height(18.dp))
-                            PillButton(label = "重试", primary = true, onClick = viewModel::refresh)
-                        }
-                    }
-
-                    state.queryActive -> {
-                        SearchResults(state = state, zone = zone, now = now, viewModel = viewModel)
-                    }
-
-                    state.conversations.isEmpty() -> {
-                        ListCenteredState {
-                            StateBadge(MessagesIconKind.Message)
-                            Spacer(Modifier.height(14.dp))
-                            Text("还没有短信", style = MaterialTheme.typography.titleMedium, color = palette.text)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "点击右下角 + 新建短信，\n收到的系统短信也会显示在这里。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.muted,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            PillButton(label = "新建短信", primary = true, icon = MessagesIconKind.Plus, onClick = viewModel::startNewChat)
-                        }
-                    }
-
-                    else -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
-                        ) {
-                            items(
-                                items = state.conversations,
-                                key = { conversation ->
-                                    conversation.threadId?.let { "thread-$it" }
-                                        ?: "address-${conversation.address}-${conversation.date}"
-                                },
-                            ) { conversation ->
-                                ConversationRow(
-                                    conversation = conversation,
-                                    timeLabel = MessageTime.listLabel(conversation.date, now, zone),
-                                    onClick = { viewModel.openConversation(conversation) },
-                                    onLongClick = { viewModel.onConversationLongPress(conversation) },
+                            ListContentState.ERROR -> ListCenteredState {
+                                StateBadge(MessagesIconKind.Message)
+                                Spacer(Modifier.height(16.dp))
+                                Text("读取短信失败", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = state.error ?: "请稍后重试",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.muted,
+                                    textAlign = TextAlign.Center,
                                 )
+                                Spacer(Modifier.height(20.dp))
+                                PillButton(label = "重试", primary = true, icon = MessagesIconKind.Refresh, onClick = viewModel::refresh)
+                            }
+
+                            ListContentState.EMPTY -> ListCenteredState {
+                                StateBadge(MessagesIconKind.Message)
+                                Spacer(Modifier.height(16.dp))
+                                Text("还没有短信", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "点击右下角 + 新建短信，\n收到的系统短信也会显示在这里。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.muted,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(20.dp))
+                                PillButton(label = "新建短信", primary = true, icon = MessagesIconKind.Plus, onClick = viewModel::startNewChat)
+                            }
+
+                            ListContentState.RESULTS -> SearchResults(state = state, zone = zone, now = now, viewModel = viewModel)
+
+                            ListContentState.LIST -> {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = state.conversations,
+                                        key = { _, conversation -> conversationKey(conversation) },
+                                    ) { index, conversation ->
+                                        val key = conversationKey(conversation)
+                                        ConversationRow(
+                                            conversation = conversation,
+                                            timeLabel = MessageTime.listLabel(conversation.date, now, zone),
+                                            shape = groupedShape(index, state.conversations.size),
+                                            animateIn = animatedIds.add(key),
+                                            appearDelay = minOf(index, 8) * 26,
+                                            onClick = { viewModel.openConversation(conversation) },
+                                            onLongClick = { viewModel.onConversationLongPress(conversation) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -206,23 +288,141 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
             }
         }
 
-        FloatingActionButton(
-            onClick = viewModel::startNewChat,
+        AnimatedVisibility(
+            visible = fabShown,
+            enter = scaleIn(
+                spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+                initialScale = 0.6f,
+            ) + fadeIn(tween(150)),
+            exit = scaleOut(tween(160), targetScale = 0.7f) + fadeOut(tween(110)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
                 .padding(20.dp),
-            shape = CircleShape,
-            containerColor = palette.accent,
-            contentColor = palette.onAccent,
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
         ) {
-            MessagesIcon(
-                kind = MessagesIconKind.Plus,
-                contentDescription = "新建短信",
-                tint = palette.onAccent,
-                strokeWidth = 2.4.dp,
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(60.dp)
+                    .pressScale(interaction, pressedScale = 0.9f)
+                    .shadow(
+                        elevation = 12.dp,
+                        shape = CircleShape,
+                        ambientColor = palette.accent.copy(alpha = 0.45f),
+                        spotColor = palette.accent.copy(alpha = 0.55f),
+                    )
+                    .clip(CircleShape)
+                    .background(palette.accent)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
+                    ) {
+                        haptics.tick()
+                        viewModel.startNewChat()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                MessagesIcon(
+                    kind = MessagesIconKind.Plus,
+                    contentDescription = "新建短信",
+                    modifier = Modifier.size(26.dp),
+                    tint = palette.onAccent,
+                    strokeWidth = 2.4.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TitleHeader(
+    totalCount: Int,
+    unreadCount: Int,
+    collapsed: Boolean,
+    onRefresh: () -> Unit,
+    onSearch: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val topPadding by animateDpAsState(
+        targetValue = if (collapsed) 4.dp else 10.dp,
+        animationSpec = tween(220),
+        label = "titleTopPadding",
+    )
+    val subtitleAlpha by animateFloatAsState(
+        targetValue = if (collapsed) 0f else 1f,
+        animationSpec = tween(200),
+        label = "subtitleAlpha",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = topPadding, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = "短信",
+                style = MaterialTheme.typography.headlineLarge,
+                color = palette.text,
             )
+            Text(
+                text = "共 $totalCount 个会话 · $unreadCount 个未读",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.muted,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .graphicsLayer { alpha = subtitleAlpha },
+            )
+        }
+        HeaderIconButton(
+            icon = MessagesIconKind.Refresh,
+            description = "刷新短信",
+            onClick = onRefresh,
+        )
+        Spacer(Modifier.width(8.dp))
+        HeaderIconButton(
+            icon = MessagesIconKind.Search,
+            description = "搜索短信",
+            onClick = onSearch,
+        )
+    }
+}
+
+@Composable
+private fun SearchHeader(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
+    val cancelInteraction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SearchField(
+            query = query,
+            onQueryChange = onQueryChange,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .pressScale(cancelInteraction, pressedScale = 0.93f)
+                .clip(MessagesShapes.Pill)
+                .clickable(
+                    interactionSource = cancelInteraction,
+                    indication = LocalIndication.current,
+                ) {
+                    haptics.tick()
+                    onClose()
+                }
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+            Text("取消", style = MaterialTheme.typography.labelLarge, color = palette.onAccentSoft)
         }
     }
 }
@@ -237,6 +437,7 @@ private fun SearchResults(
     val palette = LocalMessagesPalette.current
     val hasConversations = state.filteredConversations.isNotEmpty()
     val hasHits = state.searchHits.isNotEmpty()
+    val animatedIds = remember { hashSetOf<String>() }
 
     when {
         !hasConversations && !hasHits && state.searchingMessages -> {
@@ -250,7 +451,7 @@ private fun SearchResults(
         !hasConversations && !hasHits -> {
             ListCenteredState {
                 StateBadge(MessagesIconKind.Search)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Text("没有找到相关短信", style = MaterialTheme.typography.titleMedium, color = palette.text)
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -259,8 +460,8 @@ private fun SearchResults(
                     color = palette.muted,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(18.dp))
-                PillButton(label = "清除搜索", primary = false, onClick = viewModel::clearQuery)
+                Spacer(Modifier.height(20.dp))
+                PillButton(label = "清除搜索", primary = false, icon = MessagesIconKind.Close, onClick = viewModel::clearQuery)
             }
         }
 
@@ -273,15 +474,18 @@ private fun SearchResults(
                     item(key = "header-conversations") {
                         ResultSectionHeader(title = "会话", count = state.filteredConversations.size)
                     }
-                    items(
+                    itemsIndexed(
                         items = state.filteredConversations,
-                        key = { conversation ->
+                        key = { _, conversation ->
                             "search-conversation-${conversation.threadId ?: conversation.address}"
                         },
-                    ) { conversation ->
+                    ) { index, conversation ->
                         ConversationRow(
                             conversation = conversation,
                             timeLabel = MessageTime.listLabel(conversation.date, now, zone),
+                            shape = groupedShape(index, state.filteredConversations.size),
+                            animateIn = animatedIds.add("c-${conversationKey(conversation)}"),
+                            appearDelay = minOf(index, 8) * 26,
                             onClick = { viewModel.openConversation(conversation) },
                             onLongClick = { viewModel.onConversationLongPress(conversation) },
                         )
@@ -291,13 +495,16 @@ private fun SearchResults(
                     item(key = "header-hits") {
                         ResultSectionHeader(title = "消息内容", count = state.searchHits.size)
                     }
-                    items(
+                    itemsIndexed(
                         items = state.searchHits,
-                        key = { hit -> "search-hit-${hit.message.id}" },
-                    ) { hit ->
+                        key = { _, hit -> "search-hit-${hit.message.id}" },
+                    ) { index, hit ->
                         MessageHitRow(
                             hit = hit,
                             timeLabel = MessageTime.listLabel(hit.message.date, now, zone),
+                            shape = roundedGroupShape(index),
+                            animateIn = animatedIds.add("h-${hit.message.id}"),
+                            appearDelay = minOf(index, 8) * 26,
                             onClick = { viewModel.openSearchHit(hit) },
                         )
                     }
@@ -307,18 +514,38 @@ private fun SearchResults(
     }
 }
 
+/** 搜索结果每条是独立卡片，统一 18dp 圆角；首尾略微放大与分组卡片呼应。 */
+private fun roundedGroupShape(index: Int): Shape = RoundedCornerShape(
+    topStart = if (index == 0) 20.dp else 18.dp,
+    topEnd = if (index == 0) 20.dp else 18.dp,
+    bottomStart = 18.dp,
+    bottomEnd = 18.dp,
+)
+
 @Composable
 private fun ResultSectionHeader(title: String, count: Int) {
     val palette = LocalMessagesPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 26.dp, end = 26.dp, top = 10.dp, bottom = 4.dp),
+            .padding(start = 26.dp, end = 26.dp, top = 12.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            modifier = Modifier
+                .size(width = 3.dp, height = 12.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(palette.accent),
+        )
+        Spacer(Modifier.width(6.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                letterSpacing = 0.4.sp,
+                lineHeight = 16.sp,
+            ),
             color = palette.onAccentSoft,
         )
         Spacer(Modifier.width(6.dp))
@@ -333,12 +560,21 @@ private fun HeaderIconButton(
     onClick: () -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .size(44.dp)
+            .pressScale(interaction, pressedScale = 0.88f)
             .clip(CircleShape)
             .background(palette.surface)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         MessagesIcon(kind = icon, contentDescription = description, tint = palette.text)
@@ -349,21 +585,26 @@ private fun HeaderIconButton(
 private fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
-    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalMessagesPalette.current
     val focusRequester = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) palette.accent.copy(alpha = 0.65f) else palette.hairline,
+        animationSpec = tween(180),
+        label = "searchBorder",
+    )
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
     Row(
         modifier = modifier
-            .fillMaxWidth()
             .height(46.dp)
             .clip(MessagesShapes.Pill)
             .background(palette.surface)
-            .padding(start = 14.dp, end = 6.dp),
+            .border(1.dp, borderColor, MessagesShapes.Pill)
+            .padding(start = 14.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MessagesIcon(kind = MessagesIconKind.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.muted)
@@ -386,27 +627,36 @@ private fun SearchField(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester),
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { focused = it.isFocused },
             )
         }
-        if (query.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = query.isNotEmpty(),
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.6f),
+            exit = fadeOut(tween(80)) + scaleOut(targetScale = 0.6f),
+        ) {
+            val clearInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(28.dp)
+                    .pressScale(clearInteraction, pressedScale = 0.85f)
                     .clip(CircleShape)
-                    .clickable { onQueryChange("") },
+                    .background(palette.surfaceAlt)
+                    .clickable(
+                        interactionSource = clearInteraction,
+                        indication = LocalIndication.current,
+                    ) { onQueryChange("") },
                 contentAlignment = Alignment.Center,
             ) {
-                MessagesIcon(kind = MessagesIconKind.Close, contentDescription = "清空搜索", modifier = Modifier.size(15.dp), tint = palette.muted)
+                MessagesIcon(
+                    kind = MessagesIconKind.Close,
+                    contentDescription = "清空搜索",
+                    modifier = Modifier.size(13.dp),
+                    tint = palette.muted,
+                    strokeWidth = 2.2.dp,
+                )
             }
-        }
-        Box(
-            modifier = Modifier
-                .clip(MessagesShapes.Pill)
-                .clickable(onClick = onClose)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-        ) {
-            Text("取消", style = MaterialTheme.typography.labelLarge, color = palette.onAccentSoft)
         }
     }
 }
@@ -416,10 +666,23 @@ private fun SearchField(
 private fun ConversationRow(
     conversation: ConversationSummary,
     timeLabel: String,
+    shape: Shape,
+    animateIn: Boolean,
+    appearDelay: Int,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
+    val key = conversationKey(conversation)
+    val appear = remember(key) { Animatable(if (animateIn) 0f else 1f) }
+    LaunchedEffect(key) {
+        if (appear.value < 1f) {
+            if (appearDelay > 0) delay(appearDelay.toLong())
+            appear.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+        }
+    }
+    val interaction = remember { MutableInteractionSource() }
     val title = ConversationDisplay.title(conversation.address, conversation.contactName)
     val hasUnread = conversation.unreadCount > 0
     val prefix = when (conversation.lastDirection) {
@@ -430,10 +693,26 @@ private fun ConversationRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(MessagesShapes.Card)
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .graphicsLayer {
+                alpha = appear.value
+                translationY = (1f - appear.value) * 14.dp.toPx()
+            }
+            .pressScale(interaction, pressedScale = 0.978f)
+            .clip(shape)
             .background(palette.surface)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = {
+                    haptics.tick()
+                    onClick()
+                },
+                onLongClick = {
+                    haptics.longPress()
+                    onLongClick()
+                },
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -496,18 +775,42 @@ private fun ConversationRow(
 private fun MessageHitRow(
     hit: MessageSearchHit,
     timeLabel: String,
+    shape: Shape,
+    animateIn: Boolean,
+    appearDelay: Int,
     onClick: () -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
     val message = hit.message
     val title = ConversationDisplay.title(message.address, hit.contactName)
+    val key = "hit-${message.id}"
+    val appear = remember(key) { Animatable(if (animateIn) 0f else 1f) }
+    LaunchedEffect(key) {
+        if (appear.value < 1f) {
+            if (appearDelay > 0) delay(appearDelay.toLong())
+            appear.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+        }
+    }
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(MessagesShapes.Card)
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .graphicsLayer {
+                alpha = appear.value
+                translationY = (1f - appear.value) * 14.dp.toPx()
+            }
+            .pressScale(interaction, pressedScale = 0.978f)
+            .clip(shape)
             .background(palette.surface)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -545,15 +848,90 @@ private fun MessageHitRow(
 }
 
 @Composable
-internal fun ListCenteredState(content: @Composable () -> Unit) {
+private fun LoadingSkeleton() {
+    val palette = LocalMessagesPalette.current
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val x by transition.animateFloat(
+        initialValue = -360f,
+        targetValue = 1080f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1300, easing = LinearEasing)),
+        label = "shimmerX",
+    )
+    val brush = Brush.linearGradient(
+        colors = listOf(palette.shimmerBase, palette.shimmerHighlight, palette.shimmerBase),
+        start = Offset(x, 0f),
+        end = Offset(x + 320f, 160f),
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = 4.dp),
+    ) {
+        repeat(8) { index ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                    .height(70.dp)
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = if (index == 0) 20.dp else 4.dp,
+                            topEnd = if (index == 0) 20.dp else 4.dp,
+                            bottomStart = 4.dp,
+                            bottomEnd = 4.dp,
+                        ),
+                    )
+                    .background(palette.surface)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(brush),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.42f)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(brush),
+                    )
+                    Spacer(Modifier.height(9.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.68f)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(brush),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ListCenteredState(content: @Composable ColumnScope.() -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 32.dp, vertical = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            content()
+        AnimatedVisibility(
+            visible = shown,
+            enter = fadeIn(tween(240)) + scaleIn(
+                initialScale = 0.94f,
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow),
+            ),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, content = content)
         }
     }
 }
@@ -561,14 +939,23 @@ internal fun ListCenteredState(content: @Composable () -> Unit) {
 @Composable
 internal fun StateBadge(icon: MessagesIconKind) {
     val palette = LocalMessagesPalette.current
+    val brush = remember(palette) {
+        Brush.linearGradient(
+            colors = listOf(
+                palette.accentSoft,
+                lerp(palette.accentSoft, palette.accent, 0.16f),
+            ),
+        )
+    }
     Box(
         modifier = Modifier
-            .size(72.dp)
+            .size(78.dp)
             .clip(CircleShape)
-            .background(palette.accentSoft),
+            .background(brush)
+            .border(1.dp, palette.accent.copy(alpha = 0.14f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        MessagesIcon(kind = icon, contentDescription = null, modifier = Modifier.size(32.dp), tint = palette.onAccentSoft, strokeWidth = 1.8.dp)
+        MessagesIcon(kind = icon, contentDescription = null, modifier = Modifier.size(34.dp), tint = palette.onAccentSoft, strokeWidth = 1.8.dp)
     }
 }
 
@@ -582,6 +969,8 @@ internal fun PillButton(
     enabled: Boolean = true,
 ) {
     val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
+    val interaction = remember { MutableInteractionSource() }
     val background = when {
         primary && enabled -> palette.accent
         primary -> palette.accent.copy(alpha = 0.35f)
@@ -595,10 +984,19 @@ internal fun PillButton(
     }
     Row(
         modifier = modifier
+            .pressScale(interaction, pressedScale = 0.95f)
             .clip(MessagesShapes.Pill)
             .background(background)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 11.dp)
+            .then(if (primary) Modifier else Modifier.border(1.dp, palette.hairline, MessagesShapes.Pill))
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                enabled = enabled,
+            ) {
+                if (enabled) haptics.tick()
+                onClick()
+            }
+            .padding(horizontal = 22.dp, vertical = 12.dp)
             .alpha(if (enabled) 1f else 0.8f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
