@@ -50,6 +50,7 @@ object SentOverlay {
                         date = latest.date,
                         messageCount = old.messageCount + messages.size,
                         lastDirection = SmsDirection.SENT,
+                        latestMessageId = latest.id,
                     )
                 } else {
                     old.copy(messageCount = old.messageCount + messages.size)
@@ -64,6 +65,7 @@ object SentOverlay {
                     unreadCount = 0,
                     messageCount = messages.size,
                     lastDirection = SmsDirection.SENT,
+                    latestMessageId = latest.id,
                 )
             }
         }

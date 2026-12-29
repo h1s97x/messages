@@ -33,10 +33,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -64,7 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.zenkit.messages.domain.contacts.ContactSearch
+import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.sms.VerificationCode
 import com.zenkit.messages.permissions.MessagesPermissions
@@ -73,15 +69,25 @@ import com.zenkit.messages.ui.components.MessagesIcon
 import com.zenkit.messages.ui.components.MessagesIconKind
 import com.zenkit.messages.ui.components.pressScale
 import com.zenkit.messages.ui.components.rememberMessagesHaptics
+import com.zenkit.messages.ui.screen.BlockedScreen
 import com.zenkit.messages.ui.screen.ChatScreen
+import com.zenkit.messages.ui.screen.ContactPickerScreen
 import com.zenkit.messages.ui.screen.ConversationListScreen
 import com.zenkit.messages.ui.screen.PermissionCheckingScreen
 import com.zenkit.messages.ui.screen.PermissionScreen
+import com.zenkit.messages.ui.screen.SettingsScreen
+import com.zenkit.messages.ui.screen.TrashScreen
 import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
 import kotlinx.coroutines.delay
 
-private enum class AppRoute { LIST, CHAT }
+private enum class AppRoute(val depth: Int) {
+    LIST(0),
+    CHAT(1),
+    SETTINGS(1),
+    TRASH(2),
+    BLOCKED(2),
+}
 
 @Composable
 fun MessagesApp(viewModel: MessagesViewModel) {
@@ -140,6 +146,9 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                 MessagesEvent.RequestPermission -> {
                     runCatching { permissionLauncher.launch(MessagesPermissions.CORE) }
                 }
+                is MessagesEvent.RequestPermissions -> {
+                    runCatching { optionalLauncher.launch(event.permissions.toTypedArray()) }
+                }
                 MessagesEvent.RequestDefaultSms -> {
                     val intent = MessagesPermissions.createRequestDefaultSmsIntent(context)
                     if (intent == null) {
@@ -176,25 +185,29 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                 },
             )
             PermissionUiState.GRANTED -> {
-                val route = if (state.screen == MessagesScreen.CHAT && state.chat != null) {
-                    AppRoute.CHAT
-                } else {
-                    AppRoute.LIST
+                val route = when (state.screen) {
+                    MessagesScreen.CHAT -> if (state.chat != null) AppRoute.CHAT else AppRoute.LIST
+                    MessagesScreen.SETTINGS -> AppRoute.SETTINGS
+                    MessagesScreen.TRASH -> AppRoute.TRASH
+                    MessagesScreen.BLOCKED -> AppRoute.BLOCKED
+                    MessagesScreen.LIST -> AppRoute.LIST
                 }
                 val chatForDisplay = state.chat ?: lastChat
                 AnimatedContent(
                     targetState = route,
                     transitionSpec = {
+                        val enteringDeeper = targetState.depth > initialState.depth
+                        val leavingDeeper = targetState.depth < initialState.depth
                         val transform = when {
-                            // 进入聊天页：自右侧推入
-                            targetState == AppRoute.CHAT -> {
+                            // 进入更深一层页面：新页自右侧推入
+                            enteringDeeper -> {
                                 (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
                                     fadeIn(tween(160))) togetherWith
                                     (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
                                         fadeOut(tween(300)))
                             }
-                            // 返回会话列表：聊天页向右滑出
-                            initialState == AppRoute.CHAT -> {
+                            // 返回上一层：旧页向右滑出
+                            leavingDeeper -> {
                                 (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
                                     fadeIn(tween(300))) togetherWith
                                     (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
@@ -202,9 +215,8 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                             }
                             else -> fadeIn(tween(200)) togetherWith fadeOut(tween(160))
                         }
-                        // 返回列表时聊天页留在上层向右滑出；进入聊天页时新页在上层
                         transform.apply {
-                            targetContentZIndex = if (targetState == AppRoute.LIST && initialState == AppRoute.CHAT) -1f else 1f
+                            targetContentZIndex = if (leavingDeeper) -1f else 1f
                         }
                     },
                     label = "appRoute",
@@ -220,6 +232,9 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                                 viewModel = viewModel,
                             )
                         }
+                        AppRoute.SETTINGS -> SettingsScreen(state = state, viewModel = viewModel)
+                        AppRoute.TRASH -> TrashScreen(state = state, viewModel = viewModel)
+                        AppRoute.BLOCKED -> BlockedScreen(state = state, viewModel = viewModel)
                     }
                 }
             }
@@ -242,12 +257,39 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                 dismissActionContentColor = palette.muted,
             )
         }
+
+        if (state.contactPickerOpen) {
+            ContactPickerScreen(state = state, viewModel = viewModel)
+        }
     }
 
     ActionSheetHost(
         target = state.actionSheet,
         pinned = (state.actionSheet as? LongPressTarget.Conversation)
             ?.let { viewModel.isPinned(it.conversation.address) } ?: false,
+        categoryLabelFor = { target ->
+            val overrides = state.categoryOverrides
+            val category = when (target) {
+                is LongPressTarget.Conversation -> overrides.categoryFor(
+                    address = target.conversation.address,
+                    body = target.conversation.snippet,
+                    contactName = target.conversation.contactName,
+                    messageId = target.conversation.latestMessageId,
+                )
+                is LongPressTarget.MessageItem -> overrides.categoryFor(
+                    address = target.message.address,
+                    body = target.message.body,
+                    messageId = target.message.id,
+                )
+            }
+            if (category == MessageCategory.MESSAGE) "标为通知" else "标为消息"
+        },
+        onToggleCategory = { target ->
+            when (target) {
+                is LongPressTarget.Conversation -> viewModel.toggleConversationCategory(target.conversation)
+                is LongPressTarget.MessageItem -> viewModel.toggleMessageCategory(target.message)
+            }
+        },
         onCopy = viewModel::copyActionSheetTarget,
         onCopyCode = viewModel::copyActionSheetCode,
         onResend = {
@@ -260,138 +302,12 @@ fun MessagesApp(viewModel: MessagesViewModel) {
         onDismiss = viewModel::dismissActionSheet,
     )
 
-    if (state.contactPickerOpen) {
-        ContactPickerDialog(state = state, viewModel = viewModel)
-    }
-
     state.confirm?.let { dialog ->
         ConfirmDialog(
             dialog = dialog,
             onConfirm = viewModel::confirmDialog,
             onDismiss = viewModel::cancelDialog,
         )
-    }
-}
-
-@Composable
-private fun ContactPickerDialog(state: MessagesUiState, viewModel: MessagesViewModel) {
-    val palette = LocalMessagesPalette.current
-    val filtered = remember(state.contacts, state.contactQuery) {
-        ContactSearch.filter(state.contacts, state.contactQuery, limit = 60)
-    }
-    Dialog(
-        onDismissRequest = viewModel::closeContactPicker,
-        properties = DialogProperties(usePlatformDefaultWidth = true),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(26.dp))
-                .background(palette.surface)
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-        ) {
-            Text(
-                text = "选择联系人",
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.text,
-            )
-            Spacer(Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MessagesShapes.Pill)
-                    .background(palette.surfaceAlt)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                if (state.contactQuery.isEmpty()) {
-                    Text(
-                        text = "搜索姓名或号码",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.muted,
-                    )
-                }
-                BasicTextField(
-                    value = state.contactQuery,
-                    onValueChange = viewModel::onContactQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.text),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            when {
-                state.contactsLoading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
-                    }
-                }
-
-                filtered.isEmpty() -> {
-                    Text(
-                        text = if (!MessagesPermissions.hasContacts(LocalContext.current)) {
-                            "未授予联系人权限，可在系统设置中开启"
-                        } else if (state.contacts.isEmpty()) {
-                            "通讯录中没有联系人"
-                        } else {
-                            "没有匹配的联系人"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.muted,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                    )
-                }
-
-                else -> {
-                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                        items(filtered, key = { "${it.name}-${it.number}" }) { contact ->
-                            val interaction = remember { MutableInteractionSource() }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .pressScale(interaction, pressedScale = 0.97f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable(
-                                        interactionSource = interaction,
-                                        indication = LocalIndication.current,
-                                    ) { viewModel.pickContact(contact) }
-                                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                            ) {
-                                Text(
-                                    text = contact.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = palette.text,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = contact.number,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.muted,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                DialogActionButton(
-                    label = "关闭",
-                    container = palette.surfaceAlt,
-                    content = palette.text,
-                    onClick = viewModel::closeContactPicker,
-                )
-            }
-        }
     }
 }
 
@@ -403,6 +319,8 @@ private fun ContactPickerDialog(state: MessagesUiState, viewModel: MessagesViewM
 private fun ActionSheetHost(
     target: LongPressTarget?,
     pinned: Boolean,
+    categoryLabelFor: (LongPressTarget) -> String,
+    onToggleCategory: (LongPressTarget) -> Unit,
     onCopy: () -> Unit,
     onCopyCode: () -> Unit,
     onResend: () -> Unit,
@@ -434,6 +352,7 @@ private fun ActionSheetHost(
     )
     val palette = LocalMessagesPalette.current
     val scrimInteraction = remember { MutableInteractionSource() }
+    val haptics = rememberMessagesHaptics()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -456,6 +375,11 @@ private fun ActionSheetHost(
             ActionSheetPanel(
                 target = current,
                 pinned = pinned,
+                categoryLabel = categoryLabelFor(current),
+                onToggleCategory = {
+                    haptics.tick()
+                    onToggleCategory(current)
+                },
                 onCopy = onCopy,
                 onCopyCode = onCopyCode,
                 onResend = onResend,
@@ -477,6 +401,8 @@ private fun ActionSheetHost(
 private fun ActionSheetPanel(
     target: LongPressTarget,
     pinned: Boolean,
+    categoryLabel: String,
+    onToggleCategory: () -> Unit,
     onCopy: () -> Unit,
     onCopyCode: () -> Unit,
     onResend: () -> Unit,
@@ -597,6 +523,14 @@ private fun ActionSheetPanel(
             )
         }
         ActionSheetRow(
+            icon = if (categoryLabel == "标为通知") MessagesIconKind.Bell else MessagesIconKind.Message,
+            label = categoryLabel,
+            tint = palette.text,
+            iconTint = palette.onAccentSoft,
+            iconBackground = palette.accentSoft,
+            onClick = onToggleCategory,
+        )
+        ActionSheetRow(
             icon = MessagesIconKind.Delete,
             label = "删除",
             tint = palette.danger,
@@ -679,7 +613,7 @@ private fun ConfirmDialog(
     val palette = LocalMessagesPalette.current
     val haptics = rememberMessagesHaptics()
     val iconInfo: Triple<MessagesIconKind, Color, Color> = when (dialog.action) {
-        ConfirmAction.DELETE_CONVERSATION, ConfirmAction.DELETE_MESSAGE ->
+        ConfirmAction.DELETE_CONVERSATION, ConfirmAction.DELETE_MESSAGE, ConfirmAction.CLEAR_TRASH ->
             Triple(MessagesIconKind.Delete, palette.dangerSoft, palette.danger)
         ConfirmAction.DISCARD_CHAT ->
             Triple(MessagesIconKind.Close, palette.dangerSoft, palette.danger)

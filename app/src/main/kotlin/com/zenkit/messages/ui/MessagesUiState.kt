@@ -1,10 +1,17 @@
 package com.zenkit.messages.ui
 
+import com.zenkit.messages.domain.classify.CategoryOverrides
+import com.zenkit.messages.domain.classify.NotificationGroup
+import com.zenkit.messages.domain.model.CallLogItem
+import com.zenkit.messages.domain.model.ContactGroupItem
 import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SimOption
 import com.zenkit.messages.domain.model.SmsMessage
+import com.zenkit.messages.domain.rules.BlockReason
+import com.zenkit.messages.domain.settings.MessagesSettings
+import com.zenkit.messages.domain.trash.DeletedSms
 
 enum class PermissionUiState {
     /** 尚未检查权限（启动瞬间）。 */
@@ -20,11 +27,21 @@ enum class PermissionUiState {
     GRANTED,
 }
 
-enum class MessagesScreen { LIST, CHAT }
+enum class MessagesScreen { LIST, CHAT, SETTINGS, TRASH, BLOCKED }
+
+enum class ListTab { MESSAGES, NOTIFICATIONS }
+
+enum class ContactPickerTab { CALLS, GROUPS, CONTACTS }
+
+/** 命中拦截规则的会话（仅在应用内过滤，进入拦截箱）。 */
+data class BlockedEntry(
+    val conversation: ConversationSummary,
+    val reason: BlockReason,
+)
 
 data class ChatUiState(
     val threadId: Long? = null,
-    /** 会话号码；新建会话时即收件人输入框的内容。 */
+    /** 会话号码；新建会话时即收件人输入框的内容（多个收件人用逗号分隔）。 */
     val address: String = "",
     val contactName: String? = null,
     /** 新建会话尚未成功发出第一条短信。 */
@@ -45,10 +62,16 @@ data class ChatUiState(
 data class MessagesUiState(
     val permission: PermissionUiState = PermissionUiState.CHECKING,
     val loading: Boolean = false,
-    /** 全部会话（已合并本地已发送叠加层并按置顶排序），用于计数。 */
+    /** 当前可见（未命中拦截规则）的全部会话，按置顶排序，用于计数与搜索。 */
     val conversations: List<ConversationSummary> = emptyList(),
     /** 按搜索关键词过滤后的会话。 */
     val filteredConversations: List<ConversationSummary> = emptyList(),
+    /** 分类为「消息」的会话（分页展示开启时使用）。 */
+    val messageConversations: List<ConversationSummary> = emptyList(),
+    /** 分类为「通知」按发送方聚合后的分组（分页展示开启时使用）。 */
+    val notificationGroups: List<NotificationGroup> = emptyList(),
+    /** 命中拦截规则的会话。 */
+    val blockedEntries: List<BlockedEntry> = emptyList(),
     val query: String = "",
     /** 短信全文搜索命中项。 */
     val searchHits: List<MessageSearchHit> = emptyList(),
@@ -57,6 +80,7 @@ data class MessagesUiState(
     val loadingMoreSearch: Boolean = false,
     val error: String? = null,
     val screen: MessagesScreen = MessagesScreen.LIST,
+    val listTab: ListTab = ListTab.MESSAGES,
     val chat: ChatUiState? = null,
     val confirm: ConfirmDialogState? = null,
     val actionSheet: LongPressTarget? = null,
@@ -65,13 +89,27 @@ data class MessagesUiState(
     val recentRecipients: List<ConversationSummary> = emptyList(),
     val simOptions: List<SimOption> = emptyList(),
     val selectedSimId: Int? = null,
+    val settings: MessagesSettings = MessagesSettings(),
+    val categoryOverrides: CategoryOverrides = CategoryOverrides(),
+    val trash: List<DeletedSms> = emptyList(),
     val contactPickerOpen: Boolean = false,
+    val contactTab: ContactPickerTab = ContactPickerTab.CONTACTS,
     val contactQuery: String = "",
     val contacts: List<ContactItem> = emptyList(),
     val contactsLoading: Boolean = false,
+    val contactsLoaded: Boolean = false,
+    val calls: List<CallLogItem> = emptyList(),
+    val callsLoading: Boolean = false,
+    val callsLoaded: Boolean = false,
+    val groups: List<ContactGroupItem> = emptyList(),
+    val groupsLoading: Boolean = false,
+    val groupsLoaded: Boolean = false,
+    val selectedContactNumbers: List<String> = emptyList(),
 ) {
     val totalCount: Int get() = conversations.size
     val unreadCount: Int get() = conversations.count { it.unreadCount > 0 }
+    val messageUnreadCount: Int get() = messageConversations.count { it.unreadCount > 0 }
+    val notificationUnreadCount: Int get() = notificationGroups.sumOf { it.unreadCount }
     val queryActive: Boolean get() = query.isNotBlank()
 }
 
@@ -80,7 +118,7 @@ sealed interface LongPressTarget {
     data class MessageItem(val message: SmsMessage) : LongPressTarget
 }
 
-enum class ConfirmAction { DELETE_CONVERSATION, DELETE_MESSAGE, DISCARD_CHAT }
+enum class ConfirmAction { DELETE_CONVERSATION, DELETE_MESSAGE, DISCARD_CHAT, CLEAR_TRASH }
 
 data class ConfirmDialogState(
     val action: ConfirmAction,
@@ -95,5 +133,6 @@ data class ConfirmDialogState(
 sealed interface MessagesEvent {
     data class Message(val text: String) : MessagesEvent
     data object RequestPermission : MessagesEvent
+    data class RequestPermissions(val permissions: List<String>) : MessagesEvent
     data object RequestDefaultSms : MessagesEvent
 }

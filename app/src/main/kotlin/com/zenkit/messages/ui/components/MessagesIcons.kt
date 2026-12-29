@@ -28,6 +28,12 @@ enum class MessagesIconKind {
     Refresh,
     Message,
     Check,
+    Settings,
+    Bell,
+    Shield,
+    Phone,
+    Users,
+    ChevronRight,
 }
 
 /** 与 ZenKit 其他应用一致的线性图标，全部用 Canvas 绘制，不依赖图标库。 */
@@ -171,6 +177,101 @@ fun MessagesIcon(
                     moveTo(5f * scale, 12.5f * scale)
                     lineTo(10f * scale, 17.5f * scale)
                     lineTo(19f * scale, 7.5f * scale)
+                }
+                drawPath(path, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.Settings -> {
+                drawCircle(tint, radius = 2.9f * scale, center = pt(12f, 12f), style = lineStyle)
+                drawCircle(tint, radius = 6.2f * scale, center = pt(12f, 12f), style = lineStyle)
+                for (i in 0 until 8) {
+                    val angle = Math.toRadians((i * 45).toDouble())
+                    val cos = kotlin.math.cos(angle).toFloat()
+                    val sin = kotlin.math.sin(angle).toFloat()
+                    drawLine(
+                        tint,
+                        pt(12f + 6.2f * cos, 12f + 6.2f * sin),
+                        pt(12f + 8.8f * cos, 12f + 8.8f * sin),
+                        stroke,
+                        StrokeCap.Round,
+                    )
+                }
+            }
+
+            MessagesIconKind.Bell -> {
+                val bell = Path().apply {
+                    moveTo(6f * scale, 16.5f * scale)
+                    lineTo(6f * scale, 11.5f * scale)
+                    cubicTo(6f * scale, 7.8f * scale, 8.6f * scale, 5.5f * scale, 12f * scale, 5.5f * scale)
+                    cubicTo(15.4f * scale, 5.5f * scale, 18f * scale, 7.8f * scale, 18f * scale, 11.5f * scale)
+                    lineTo(18f * scale, 16.5f * scale)
+                    lineTo(19.5f * scale, 18f * scale)
+                    lineTo(4.5f * scale, 18f * scale)
+                    close()
+                }
+                drawPath(bell, color = tint, style = lineStyle)
+                drawLine(tint, pt(10f, 20.3f), pt(14f, 20.3f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(12f, 3.2f), pt(12f, 5.5f), stroke, StrokeCap.Round)
+            }
+
+            MessagesIconKind.Shield -> {
+                val shield = Path().apply {
+                    moveTo(12f * scale, 3.5f * scale)
+                    lineTo(19f * scale, 6.2f * scale)
+                    lineTo(19f * scale, 11.8f * scale)
+                    cubicTo(19f * scale, 16.2f * scale, 15.8f * scale, 19.3f * scale, 12f * scale, 20.5f * scale)
+                    cubicTo(8.2f * scale, 19.3f * scale, 5f * scale, 16.2f * scale, 5f * scale, 11.8f * scale)
+                    lineTo(5f * scale, 6.2f * scale)
+                    close()
+                }
+                drawPath(shield, color = tint, style = lineStyle)
+                val check = Path().apply {
+                    moveTo(8.8f * scale, 12f * scale)
+                    lineTo(11f * scale, 14.2f * scale)
+                    lineTo(15.2f * scale, 9.8f * scale)
+                }
+                drawPath(check, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.Phone -> {
+                val handset = Path().apply {
+                    moveTo(6.4f * scale, 4f * scale)
+                    lineTo(9.2f * scale, 4f * scale)
+                    lineTo(10.6f * scale, 8.2f * scale)
+                    lineTo(8.6f * scale, 9.8f * scale)
+                    cubicTo(9.7f * scale, 12.4f * scale, 11.6f * scale, 14.3f * scale, 14.2f * scale, 15.4f * scale)
+                    lineTo(15.8f * scale, 13.4f * scale)
+                    lineTo(20f * scale, 14.8f * scale)
+                    lineTo(20f * scale, 17.6f * scale)
+                    cubicTo(20f * scale, 19.1f * scale, 18.8f * scale, 20.3f * scale, 17.3f * scale, 20.2f * scale)
+                    cubicTo(10.4f * scale, 19.7f * scale, 4.3f * scale, 13.6f * scale, 3.8f * scale, 6.7f * scale)
+                    cubicTo(3.7f * scale, 5.2f * scale, 4.9f * scale, 4f * scale, 6.4f * scale, 4f * scale)
+                    close()
+                }
+                drawPath(handset, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.Users -> {
+                drawCircle(tint, radius = 3.1f * scale, center = pt(9f, 8.6f), style = lineStyle)
+                val body = Path().apply {
+                    moveTo(3.4f * scale, 19.4f * scale)
+                    cubicTo(3.4f * scale, 15.9f * scale, 5.9f * scale, 13.6f * scale, 9f * scale, 13.6f * scale)
+                    cubicTo(12.1f * scale, 13.6f * scale, 14.6f * scale, 15.9f * scale, 14.6f * scale, 19.4f * scale)
+                }
+                drawPath(body, color = tint, style = lineStyle)
+                drawCircle(tint, radius = 2.4f * scale, center = pt(16.4f, 9.4f), style = lineStyle)
+                val other = Path().apply {
+                    moveTo(16.6f * scale, 13.8f * scale)
+                    cubicTo(19.2f * scale, 14f * scale, 20.8f * scale, 16f * scale, 20.8f * scale, 18.6f * scale)
+                }
+                drawPath(other, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.ChevronRight -> {
+                val path = Path().apply {
+                    moveTo(9.5f * scale, 5.5f * scale)
+                    lineTo(16f * scale, 12f * scale)
+                    lineTo(9.5f * scale, 18.5f * scale)
                 }
                 drawPath(path, color = tint, style = lineStyle)
             }

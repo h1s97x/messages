@@ -113,13 +113,15 @@ fun ChatScreen(
     val zone = remember { ZoneId.systemDefault() }
     val listState = rememberLazyListState()
 
+    val recipients = remember(chat.address) { SmsRules.recipients(chat.address) }
     val headerTitle = when {
-        chat.isNew && chat.address.isBlank() -> "新短信"
-        chat.isNew -> PhoneNumber.display(chat.address)
+        chat.isNew && recipients.isEmpty() -> "新短信"
+        chat.isNew && recipients.size > 1 -> "新短信（${recipients.size} 个收件人）"
+        chat.isNew -> PhoneNumber.display(recipients.first())
         else -> ConversationDisplay.title(chat.address, chat.contactName)
     }
     val headerSubtitle = if (chat.isNew) {
-        "新建会话"
+        if (recipients.size > 1) "群发短信 · 逐个发送" else "新建会话"
     } else {
         ConversationDisplay.subtitle(chat.address, chat.contactName) ?: "短信"
     }
@@ -207,7 +209,7 @@ fun ChatScreen(
                         Text("读取短信失败", style = MaterialTheme.typography.titleMedium, color = palette.text)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            chat.error ?: "请稍后重试",
+                            chat.error.ifBlank { "请稍后重试" },
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.muted,
                             textAlign = TextAlign.Center,
@@ -720,10 +722,11 @@ private fun RecipientRow(
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) {
                 Text(
-                    text = "输入手机号或服务号码",
+                    text = "输入手机号，多个号码用逗号分隔",
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                     color = palette.muted,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             BasicTextField(
@@ -733,7 +736,7 @@ private fun RecipientRow(
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, color = palette.text),
                 cursorBrush = SolidColor(palette.accent),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused = it.isFocused },
