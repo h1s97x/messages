@@ -1,8 +1,36 @@
 # Changelog
 
-All notable changes to ZenKit Messages will be documented in this file.
+All notable changes to Messages will be documented in this file.
 
 The format is based on Keep a Changelog.
+
+## [Unreleased]
+
+### Added
+
+- 默认短信应用：新增默认短信角色请求入口、列表页非默认提示横幅；`SmsDeliverReceiver` 写入系统收件箱并提醒；补齐 `SENDTO` / `SEND` 外部起草入口。
+- 草稿：按规范化号码保存到应用私有存储，进入会话自动恢复，发送成功或放弃后清除。
+- 本地已发送叠加层持久化：通过 `SentOverlayCodec` 编码写入应用私有存储，重启后仍可显示并参与会话归并。
+- 多 SIM：枚举可用 SIM 卡，聊天输入区提供发送卡选择并持久化；发送使用对应 `SubscriptionManager` 订阅。
+- 联系人：新增通讯录选择弹窗（支持搜索）、输入区通讯录入口、最近联系人快捷填入与收件人号码实时校验。
+- 快捷回复：输入区新增常用短语快捷填入。
+- 会话置顶：长按置顶 / 取消置顶并持久化，置顶会话排在列表最前并显示标记。
+- 验证码：从短信正文识别 4–8 位验证码，长按面板支持一键复制。
+- 发送回执与重发：每个分条附带发送结果回执，失败时提示原因并撤回本地消息；系统标记失败的短信可长按「重新发送」。
+- 通知：新增新短信通知渠道与提醒，点击打开应用。
+- 搜索：正文搜索纳入联系人姓名对应号码并支持「加载更多」分页去重。
+- 权限：先申请必需权限，再申请接收短信、联系人、通知与电话状态等可选权限；打开系统设置失败时给出提示。
+
+### Verified
+
+- `:app:testDebugUnitTest`：77 个测试全部通过（18 个文件；新增 `VerificationCodeTest`、`SmsSendStatusTest`、`SendToParserTest`、`ContactSearchTest`、`QuickRepliesTest`、`SentOverlayCodecTest`、`ConversationOrderTest`、`SearchPagingTest` 及搜索/过滤相关断言）。
+- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，11,226,835 字节（约 10.71 MB）。
+- 按本轮安排仅做代码、单元测试与构建，**未启动模拟器 / AVD / 真机实测**；新增与调整的界面、通知、默认短信角色、多 SIM 与发送回执均未在设备上核对。
+
+### Known limitations
+
+- 非默认短信应用无法写入系统短信库：本地已发送记录仅本应用可见，删除短信或会话可能失败；未授予 `RECEIVE_SMS` 时仅回到前台刷新。
+- 不支持彩信（MMS）、会话归档 / 收藏 / 黑名单 / 定时短信 / 备份导出、拼音首字母搜索与送达回执（详见 `TODO.md`）。
 
 ## [0.0.1] - 2026-12-29
 
