@@ -1,8 +1,30 @@
 package com.zenkit.messages.ui.screen
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +42,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,13 +53,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -54,13 +85,17 @@ import com.zenkit.messages.ui.ChatUiState
 import com.zenkit.messages.ui.MessagesViewModel
 import com.zenkit.messages.ui.components.MessagesIcon
 import com.zenkit.messages.ui.components.MessagesIconKind
+import com.zenkit.messages.ui.components.pressScale
+import com.zenkit.messages.ui.components.rememberMessagesHaptics
 import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 
 @Composable
 fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
     val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
     val zone = remember { ZoneId.systemDefault() }
     val listState = rememberLazyListState()
 
@@ -81,6 +116,9 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
         }
     }
 
+    // 会话内只播放一次入场动效的已出现短信 id
+    val animatedIds = remember { hashSetOf<Long>() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -93,12 +131,20 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
                 .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val backInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .size(44.dp)
+                    .pressScale(backInteraction, pressedScale = 0.88f)
                     .clip(CircleShape)
                     .background(palette.surface)
-                    .clickable(onClick = viewModel::closeChat),
+                    .clickable(
+                        interactionSource = backInteraction,
+                        indication = LocalIndication.current,
+                    ) {
+                        haptics.tick()
+                        viewModel.closeChat()
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 MessagesIcon(kind = MessagesIconKind.Back, contentDescription = "返回会话列表", tint = palette.text)
@@ -129,29 +175,30 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
         ) {
             when {
                 chat.loading && chat.messages.isEmpty() -> {
-                    ListCenteredState {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 3.dp)
-                        Spacer(Modifier.height(14.dp))
-                        Text("正在读取短信…", style = MaterialTheme.typography.bodyMedium, color = palette.muted)
-                    }
+                    ChatSkeleton()
                 }
 
                 chat.error != null && chat.messages.isEmpty() -> {
                     ListCenteredState {
                         StateBadge(MessagesIconKind.Message)
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(16.dp))
                         Text("读取短信失败", style = MaterialTheme.typography.titleMedium, color = palette.text)
                         Spacer(Modifier.height(6.dp))
-                        Text(chat.error, style = MaterialTheme.typography.bodyMedium, color = palette.muted)
-                        Spacer(Modifier.height(18.dp))
-                        PillButton(label = "重试", primary = true, onClick = viewModel::retryChat)
+                        Text(
+                            chat.error ?: "请稍后重试",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        PillButton(label = "重试", primary = true, icon = MessagesIconKind.Refresh, onClick = viewModel::retryChat)
                     }
                 }
 
                 chat.messages.isEmpty() -> {
                     ListCenteredState {
                         StateBadge(MessagesIconKind.Message)
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(16.dp))
                         Text(
                             text = if (chat.isNew) "开始新会话" else "还没有短信",
                             style = MaterialTheme.typography.titleMedium,
@@ -179,8 +226,10 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(count = chat.messages.size, key = { index -> chat.messages[index].id }) { index ->
-                            val message = chat.messages[index]
+                        itemsIndexed(
+                            items = chat.messages,
+                            key = { _, message -> message.id },
+                        ) { index, message ->
                             val previous = chat.messages.getOrNull(index - 1)
                             val day = MessageTime.dayKey(message.date, zone)
                             val showDay = previous == null || MessageTime.dayKey(previous.date, zone) != day
@@ -191,6 +240,8 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
                                 MessageBubble(
                                     message = message,
                                     timeLabel = MessageTime.clock(message.date, zone),
+                                    animateIn = animatedIds.add(message.id),
+                                    appearDelay = minOf(index, 8) * 26,
                                     onLongClick = { viewModel.onMessageLongPress(message) },
                                 )
                             }
@@ -214,7 +265,11 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            if (chat.draft.isNotBlank()) {
+            AnimatedVisibility(
+                visible = chat.draft.isNotBlank(),
+                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(100)) + shrinkVertically(tween(140)),
+            ) {
                 SegmentHint(chat.draft)
             }
             val canSend = !chat.sending &&
@@ -226,12 +281,19 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
                     .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                var inputFocused by remember { mutableStateOf(false) }
+                val inputBorder by animateColorAsState(
+                    targetValue = if (inputFocused) palette.accent.copy(alpha = 0.65f) else palette.hairline,
+                    animationSpec = tween(180),
+                    label = "inputBorder",
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 46.dp)
                         .clip(RoundedCornerShape(23.dp))
                         .background(palette.surface)
+                        .border(1.dp, inputBorder, RoundedCornerShape(23.dp))
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -254,33 +316,118 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
                             color = palette.text,
                         ),
                         cursorBrush = SolidColor(palette.accent),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { inputFocused = it.isFocused },
                     )
                 }
                 Spacer(Modifier.width(8.dp))
+                val sendInteraction = remember { MutableInteractionSource() }
+                val sendBackground by animateColorAsState(
+                    targetValue = if (canSend || chat.sending) palette.accent else palette.surfaceAlt,
+                    animationSpec = tween(180),
+                    label = "sendBg",
+                )
+                val sendScale by animateFloatAsState(
+                    targetValue = if (canSend || chat.sending) 1f else 0.92f,
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+                    label = "sendScale",
+                )
                 Box(
                     modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = sendScale
+                            scaleY = sendScale
+                        }
                         .size(46.dp)
+                        .pressScale(sendInteraction, pressedScale = 0.88f)
+                        .then(
+                            if (canSend) {
+                                Modifier.shadow(
+                                    elevation = 6.dp,
+                                    shape = CircleShape,
+                                    ambientColor = palette.accent.copy(alpha = 0.35f),
+                                    spotColor = palette.accent.copy(alpha = 0.45f),
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
                         .clip(CircleShape)
-                        .background(if (canSend) palette.accent else palette.surfaceAlt)
-                        .clickable(enabled = canSend, onClick = viewModel::sendMessage),
+                        .background(sendBackground)
+                        .clickable(
+                            interactionSource = sendInteraction,
+                            indication = LocalIndication.current,
+                            enabled = canSend,
+                        ) {
+                            haptics.tick()
+                            viewModel.sendMessage()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (chat.sending) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = palette.onAccent,
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        MessagesIcon(
-                            kind = MessagesIconKind.Send,
-                            contentDescription = "发送短信",
-                            tint = if (canSend) palette.onAccent else palette.muted,
-                            strokeWidth = 1.9.dp,
-                        )
+                    AnimatedContent(
+                        targetState = chat.sending,
+                        transitionSpec = {
+                            (fadeIn(tween(140)) + scaleIn(initialScale = 0.7f)) togetherWith
+                                (fadeOut(tween(100)) + scaleOut(targetScale = 0.7f))
+                        },
+                        label = "sendIcon",
+                    ) { sending ->
+                        if (sending) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = palette.onAccent,
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            MessagesIcon(
+                                kind = MessagesIconKind.Send,
+                                contentDescription = "发送短信",
+                                tint = if (canSend) palette.onAccent else palette.muted,
+                                strokeWidth = 1.9.dp,
+                            )
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatSkeleton() {
+    val palette = LocalMessagesPalette.current
+    val transition = rememberInfiniteTransition(label = "chatShimmer")
+    val x by transition.animateFloat(
+        initialValue = -360f,
+        targetValue = 1080f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1300, easing = LinearEasing)),
+        label = "chatShimmerX",
+    )
+    val brush = Brush.linearGradient(
+        colors = listOf(palette.shimmerBase, palette.shimmerHighlight, palette.shimmerBase),
+        start = Offset(x, 0f),
+        end = Offset(x + 320f, 160f),
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        repeat(6) { index ->
+            val outgoing = index % 2 == 1
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(if (outgoing) 0.48f else 0.62f)
+                        .height(if (index % 3 == 0) 54.dp else 40.dp)
+                        .clip(bubbleShape(outgoing))
+                        .background(brush),
+                )
             }
         }
     }
@@ -318,9 +465,12 @@ private fun bubbleShape(outgoing: Boolean): Shape = RoundedCornerShape(
 private fun MessageBubble(
     message: SmsMessage,
     timeLabel: String,
+    animateIn: Boolean,
+    appearDelay: Int,
     onLongClick: () -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
     val outgoing = !message.isIncoming
     val failed = message.isFailed
     val bubbleColor = when {
@@ -333,10 +483,21 @@ private fun MessageBubble(
         outgoing -> palette.onAccent
         else -> palette.text
     }
+    val appear = remember(message.id) { Animatable(if (animateIn) 0f else 1f) }
+    LaunchedEffect(message.id) {
+        if (appear.value < 1f) {
+            if (appearDelay > 0) delay(appearDelay.toLong())
+            appear.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = 2.dp)
+            .graphicsLayer {
+                alpha = appear.value
+                translationY = (1f - appear.value) * 10.dp.toPx()
+            },
         horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
     ) {
         Column(
@@ -348,7 +509,12 @@ private fun MessageBubble(
                     .clip(bubbleShape(outgoing))
                     .background(bubbleColor)
                     .pointerInput(message.id) {
-                        detectTapGestures(onLongPress = { onLongClick() })
+                        detectTapGestures(
+                            onLongPress = {
+                                haptics.longPress()
+                                onLongClick()
+                            },
+                        )
                     }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
@@ -375,12 +541,19 @@ private fun RecipientRow(
     onChange: (String) -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) palette.accent.copy(alpha = 0.65f) else palette.hairline,
+        animationSpec = tween(180),
+        label = "recipientBorder",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .clip(MessagesShapes.Control)
             .background(palette.surface)
+            .border(1.dp, borderColor, MessagesShapes.Control)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -407,7 +580,9 @@ private fun RecipientRow(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, color = palette.text),
                 cursorBrush = SolidColor(palette.accent),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused },
             )
         }
     }
