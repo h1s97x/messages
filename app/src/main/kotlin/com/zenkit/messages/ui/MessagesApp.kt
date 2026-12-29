@@ -250,6 +250,9 @@ fun MessagesApp(viewModel: MessagesViewModel) {
             ?.let { viewModel.isPinned(it.conversation.address) } ?: false,
         onCopy = viewModel::copyActionSheetTarget,
         onCopyCode = viewModel::copyActionSheetCode,
+        onResend = {
+            (state.actionSheet as? LongPressTarget.MessageItem)?.let { viewModel.resendMessage(it.message) }
+        },
         onTogglePin = {
             (state.actionSheet as? LongPressTarget.Conversation)?.let { viewModel.togglePin(it.conversation) }
         },
@@ -402,6 +405,7 @@ private fun ActionSheetHost(
     pinned: Boolean,
     onCopy: () -> Unit,
     onCopyCode: () -> Unit,
+    onResend: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -454,6 +458,7 @@ private fun ActionSheetHost(
                 pinned = pinned,
                 onCopy = onCopy,
                 onCopyCode = onCopyCode,
+                onResend = onResend,
                 onTogglePin = onTogglePin,
                 onDelete = onDelete,
                 onDismiss = onDismiss,
@@ -474,6 +479,7 @@ private fun ActionSheetPanel(
     pinned: Boolean,
     onCopy: () -> Unit,
     onCopyCode: () -> Unit,
+    onResend: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -484,18 +490,21 @@ private fun ActionSheetPanel(
     val title: String
     val subtitle: String
     val verificationCode: String?
+    val resendable: Boolean
     when (target) {
         is LongPressTarget.Conversation -> {
             val conversation = target.conversation
             title = ConversationDisplay.title(conversation.address, conversation.contactName)
             subtitle = conversation.snippet
             verificationCode = null
+            resendable = false
         }
         is LongPressTarget.MessageItem -> {
             val message = target.message
             title = ConversationDisplay.title(message.address, null)
             subtitle = ConversationDisplay.snippet(message.body)
             verificationCode = VerificationCode.extract(message.body)
+            resendable = message.isFailed
         }
     }
     Column(
@@ -558,6 +567,19 @@ private fun ActionSheetPanel(
                 onClick = {
                     haptics.tick()
                     onCopyCode()
+                },
+            )
+        }
+        if (resendable) {
+            ActionSheetRow(
+                icon = MessagesIconKind.Refresh,
+                label = "重新发送",
+                tint = palette.text,
+                iconTint = palette.onAccentSoft,
+                iconBackground = palette.accentSoft,
+                onClick = {
+                    haptics.tick()
+                    onResend()
                 },
             )
         }

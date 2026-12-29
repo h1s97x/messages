@@ -754,6 +754,78 @@ class MessagesViewModel(
         }
     }
 
+    /** 重发系统中标记为失败的短信：发送成功后尽量删除原失败记录，非默认应用降级为本地叠加层记录。 */
+    fun resendMessage(message: SmsMessage) {
+        if (!message.isFailed) return
+        val recipient = message.address.trim()
+        val body = message.body.trim()
+        SmsRules.recipientError(recipient)?.let {
+            _events.tryEmit(MessagesEvent.Message(it))
+            return
+        }
+        SmsRules.bodyError(body)?.let {
+            _events.tryEmit(MessagesEvent.Message(it))
+            return
+        }
+        val chat = _state.value.chat
+        if (chat?.sending == true) return
+        _state.update { st -> st.chat?.let { st.copy(chat = it.copy(sending = true)) } ?: st }
+        viewModelScope.launch {
+            val token = UUID.randomUUID().toString()
+            val subscriptionId = selectedSubscription()
+            val result = io {
+                val outcome = repository.sendSms(recipient, body, token, subscriptionId)
+                if (outcome.persisted) runCatching { repository.deleteMessage(message.id) }
+                val name = chat?.contactName ?: if (outcome.persisted) repository.resolveContactName(recipient) else null
+                outcome to name
+            }
+            result.onSuccess { (outcome, name) ->
+                val key = SentOverlay.addressKey(recipient)
+                if (outcome.persisted) {
+                    _state.update { st ->
+                        val cur = st.chat ?: return@update st
+                        st.copy(chat = cur.copy(sending = false, messages = cur.messages.filterNot { it.id == message.id }))
+                    }
+                    refreshChat(showLoading = false)
+                    loadConversations(showLoading = false)
+                } else {
+                    val local = SmsMessage(
+                        id = nextLocalId--,
+                        threadId = outcome.threadId ?: message.threadId,
+                        address = recipient,
+                        body = body,
+                        date = System.currentTimeMillis(),
+                        direction = SmsDirection.SENT,
+                        read = true,
+                    )
+                    localSent.getOrPut(key) { ArrayList() } += local
+                    if (name != null) overlayNames[key] = name
+                    pendingLocalTokens[token] = local.id
+                    persistLocalOverlay()
+                    _state.update { st ->
+                        val cur = st.chat?.let {
+                            it.copy(
+                                sending = false,
+                                messages = SentOverlay.mergeMessages(
+                                    it.messages.filterNot { m -> m.id == message.id },
+                                    listOf(local),
+                                ),
+                            )
+                        }
+                        if (cur != null) st.copy(chat = cur).withDisplayed() else st.withDisplayed()
+                    }
+                }
+                val suffix = if (outcome.parts > 1) "，分 ${outcome.parts} 条发送" else ""
+                _events.tryEmit(MessagesEvent.Message("短信已重新发送$suffix"))
+            }.onFailure { e ->
+                _state.update { st ->
+                    st.chat?.let { st.copy(chat = it.copy(sending = false)) } ?: st
+                }
+                _events.tryEmit(MessagesEvent.Message(errorMessage(e, "重新发送失败，请稍后重试")))
+            }
+        }
+    }
+
     // ---------- 长按操作 ----------
 
     fun onConversationLongPress(conversation: ConversationSummary) {
