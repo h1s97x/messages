@@ -17,7 +17,7 @@ The format is based on Keep a Changelog.
 ### Verified
 
 - `:app:testDebugUnitTest`：110 个测试全部通过（24 个文件；新增 `MessageClassifierTest`、`NotificationGroupingTest`、`BlockRulesTest`、`RecentlyDeletedTest`、`MessagesSettingsCodecTest`、`ContactGroupingTest`，并在 `SmsAssemblerTest` / `SmsRulesTest` 补充最新消息 ID 与多收件人断言）。
-- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，11,226,953 字节（约 10.71 MB）。
+- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，11,084,457 字节（约 10.57 MB）。
 - 按约定仅做代码、单元测试与构建，**未启动模拟器 / AVD / 真机实测**；双页 Tab、设置页各子页、最近删除、拦截箱、联系人选择器与通话记录读取均未在设备上目视核对。
 
 ### Known limitations
