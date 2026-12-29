@@ -34,6 +34,8 @@ data class ConversationSummary(
     val unreadCount: Int = 0,
     val messageCount: Int = 1,
     val lastDirection: SmsDirection = SmsDirection.INBOX,
+    /** 最新一条短信的 id（本地叠加层为负数），用于单条分类覆盖。 */
+    val latestMessageId: Long? = null,
 )
 
 /** 全文搜索命中项：消息本体 + 所属会话的联系人名称。 */
@@ -46,6 +48,9 @@ data class MessageSearchHit(
 data class ContactItem(
     val name: String,
     val number: String,
+    /** 系统排序键（中文环境下通常为拼音），用于 A–Z 分组。 */
+    val sortKey: String = "",
+    val contactId: Long = 0,
 )
 
 /** 可用的 SIM 卡（多卡设备上供发送时选择）。 */
