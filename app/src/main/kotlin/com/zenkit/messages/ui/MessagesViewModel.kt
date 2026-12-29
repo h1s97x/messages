@@ -11,15 +11,22 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zenkit.messages.data.MessageWriteException
 import com.zenkit.messages.data.MessagesRepository
+import com.zenkit.messages.data.SentOverlayCodec
+import com.zenkit.messages.domain.contacts.RecipientSuggestions
 import com.zenkit.messages.domain.format.ConversationDisplay
+import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.search.ConversationSearch
+import com.zenkit.messages.domain.sms.SendToRequest
 import com.zenkit.messages.domain.sms.SmsRules
+import com.zenkit.messages.domain.sms.VerificationCode
 import com.zenkit.messages.permissions.MessagesPermissions
 import com.zenkit.messages.receiver.SmsRefreshBus
+import com.zenkit.messages.receiver.SmsSendResultBus
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,6 +47,7 @@ class MessagesViewModel(
 ) : ViewModel() {
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val pinnedKeys = HashSet<String>()
     private val _state = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = _state.asStateFlow()
 
@@ -49,19 +57,35 @@ class MessagesViewModel(
     private var loadJob: Job? = null
     private var chatJob: Job? = null
     private var searchJob: Job? = null
+    private var searchOffset = 0
 
     /** 系统短信库最后一次加载出的会话，叠加本地状态后再展示。 */
     private var baseConversations: List<ConversationSummary> = emptyList()
 
-    /** 非默认短信应用发出的短信：按规范化号码分组的本地叠加层（仅本次进程有效）。 */
+    /** 非默认短信应用发出的短信：按规范化号码分组的本地叠加层（持久化在应用私有存储中）。 */
     private val localSent = LinkedHashMap<String, MutableList<SmsMessage>>()
     private val overlayNames = HashMap<String, String>()
     private var nextLocalId = -1L
+
+    /** 发送回执 token -> 本地叠加层消息 id；仅在等待回执期间有效。 */
+    private val pendingLocalTokens = HashMap<String, Long>()
+    private val failedTokens = HashSet<String>()
+
+    /** 外部 SENDTO/SEND 打开新建短信的待处理请求（等核心权限就绪后应用）。 */
+    private var pendingCompose: SendToRequest? = null
 
     /** 本次会话内已打开过的会话，用于乐观清除未读（非默认应用无法改写系统已读位）。 */
     private val readCleared = HashSet<String>()
 
     init {
+        pinnedKeys += prefs.getStringSet(KEY_PINNED, emptySet()).orEmpty()
+        restoreLocalSent()
+        _state.update {
+            it.copy(
+                pinnedKeys = pinnedKeys.toSet(),
+                isDefaultSms = MessagesPermissions.isDefaultSmsApp(appContext),
+            )
+        }
         viewModelScope.launch {
             SmsRefreshBus.events.collect {
                 if (_state.value.permission == PermissionUiState.GRANTED) {
@@ -70,16 +94,35 @@ class MessagesViewModel(
                     if (current.screen == MessagesScreen.CHAT && current.chat != null) {
                         refreshChat(showLoading = false)
                     }
+                    restartSearchIfActive()
+                }
+            }
+        }
+        viewModelScope.launch {
+            SmsSendResultBus.events.collect { event ->
+                val reason = event.status.failureReason()
+                if (reason != null) {
+                    if (failedTokens.add(event.token)) {
+                        val localId = pendingLocalTokens[event.token]
+                        if (localId != null) {
+                            markLocalFailed(localId)
+                        }
+                        _events.tryEmit(MessagesEvent.Message("短信发送失败：$reason"))
+                    }
+                } else {
+                    pendingLocalTokens.remove(event.token)
                 }
             }
         }
     }
 
-    /** 每次回到前台调用：同步权限状态并按需刷新列表/会话。 */
+    /** 每次回到前台调用：同步权限状态与默认短信角色，并按需刷新列表/会话。 */
     fun onResume() {
+        val defaultSms = MessagesPermissions.isDefaultSmsApp(appContext)
         if (MessagesPermissions.hasCore(appContext)) {
             val wasGranted = _state.value.permission == PermissionUiState.GRANTED
-            _state.update { it.copy(permission = PermissionUiState.GRANTED) }
+            _state.update { it.copy(permission = PermissionUiState.GRANTED, isDefaultSms = defaultSms) }
+            if (!wasGranted || _state.value.simOptions.isEmpty()) loadSimOptions()
             if (loadJob?.isActive != true) {
                 loadConversations(showLoading = !wasGranted)
             }
@@ -87,10 +130,14 @@ class MessagesViewModel(
             if (current.screen == MessagesScreen.CHAT && current.chat != null && chatJob?.isActive != true) {
                 refreshChat(showLoading = false)
             }
+            if (!wasGranted) consumePendingCompose()
         } else {
             val requested = prefs.getBoolean(KEY_PERMISSION_REQUESTED, false)
             _state.update {
-                it.copy(permission = if (requested) PermissionUiState.DENIED else PermissionUiState.ONBOARDING)
+                it.copy(
+                    permission = if (requested) PermissionUiState.DENIED else PermissionUiState.ONBOARDING,
+                    isDefaultSms = defaultSms,
+                )
             }
         }
     }
@@ -99,21 +146,66 @@ class MessagesViewModel(
         _events.tryEmit(MessagesEvent.RequestPermission)
     }
 
+    fun requestDefaultSms() {
+        _events.tryEmit(MessagesEvent.RequestDefaultSms)
+    }
+
     /** 系统权限弹窗返回后调用（必需权限通过即可进入，可选权限被拒不阻塞）。 */
     fun onPermissionResult() {
         prefs.edit().putBoolean(KEY_PERMISSION_REQUESTED, true).apply()
+        val defaultSms = MessagesPermissions.isDefaultSmsApp(appContext)
         if (MessagesPermissions.hasCore(appContext)) {
             val wasGranted = _state.value.permission == PermissionUiState.GRANTED
-            _state.update { it.copy(permission = PermissionUiState.GRANTED) }
-            if (!wasGranted) loadConversations(showLoading = true)
+            _state.update { it.copy(permission = PermissionUiState.GRANTED, isDefaultSms = defaultSms) }
+            if (!wasGranted) {
+                loadConversations(showLoading = true)
+                loadSimOptions()
+                consumePendingCompose()
+            }
         } else {
-            _state.update { it.copy(permission = PermissionUiState.DENIED) }
+            _state.update { it.copy(permission = PermissionUiState.DENIED, isDefaultSms = defaultSms) }
         }
     }
 
     fun refresh() {
         if (_state.value.permission != PermissionUiState.GRANTED) return
         loadConversations(showLoading = _state.value.conversations.isEmpty())
+    }
+
+    /** 处理外部 SENDTO / SEND Intent；权限未就绪时先暂存。 */
+    fun handleSendTo(request: SendToRequest) {
+        pendingCompose = request
+        if (_state.value.permission == PermissionUiState.GRANTED) consumePendingCompose()
+    }
+
+    private fun consumePendingCompose() {
+        val request = pendingCompose ?: return
+        pendingCompose = null
+        openCompose(request)
+    }
+
+    private fun openCompose(request: SendToRequest) {
+        searchJob?.cancel()
+        _state.update {
+            it.copy(
+                screen = MessagesScreen.CHAT,
+                actionSheet = null,
+                confirm = null,
+                contactPickerOpen = false,
+                query = "",
+                filteredConversations = it.conversations,
+                searchHits = emptyList(),
+                searchingMessages = false,
+                searchHasMore = false,
+                loadingMoreSearch = false,
+                chat = ChatUiState(
+                    isNew = true,
+                    loading = false,
+                    address = request.address,
+                    draft = request.body,
+                ),
+            )
+        }
     }
 
     // ---------- 搜索 ----------
@@ -126,29 +218,107 @@ class MessagesViewModel(
             )
         }
         searchJob?.cancel()
+        searchOffset = 0
         if (query.isBlank()) {
-            _state.update { it.copy(searchHits = emptyList(), searchingMessages = false) }
+            _state.update {
+                it.copy(
+                    searchHits = emptyList(),
+                    searchingMessages = false,
+                    searchHasMore = false,
+                    loadingMoreSearch = false,
+                )
+            }
             return
         }
-        _state.update { it.copy(searchingMessages = true) }
+        _state.update {
+            it.copy(
+                searchHits = emptyList(),
+                searchingMessages = true,
+                searchHasMore = false,
+                loadingMoreSearch = false,
+            )
+        }
+        launchSearch(query.trim(), debounce = true)
+    }
+
+    fun clearQuery() = onQueryChange("")
+
+    private fun restartSearchIfActive() {
+        val query = _state.value.query.trim()
+        if (query.isEmpty()) return
+        searchJob?.cancel()
+        searchOffset = 0
+        _state.update { it.copy(searchingMessages = true, searchHasMore = false, loadingMoreSearch = false) }
+        launchSearch(query, debounce = false)
+    }
+
+    private fun launchSearch(query: String, debounce: Boolean) {
         searchJob = viewModelScope.launch {
-            delay(SEARCH_DEBOUNCE_MS)
-            val result = io { repository.searchMessages(query.trim(), SEARCH_LIMIT) }
+            if (debounce) delay(SEARCH_DEBOUNCE_MS)
+            val result = io { repository.searchMessages(query, SEARCH_LIMIT + 1, 0) }
             result.onSuccess { hits ->
-                if (_state.value.query == query) {
-                    _state.update { it.copy(searchHits = hits, searchingMessages = false) }
+                if (_state.value.query.trim() == query) {
+                    searchOffset = minOf(hits.size, SEARCH_LIMIT)
+                    _state.update {
+                        it.copy(
+                            searchHits = hits.take(SEARCH_LIMIT),
+                            searchingMessages = false,
+                            searchHasMore = hits.size > SEARCH_LIMIT,
+                            loadingMoreSearch = false,
+                        )
+                    }
                 }
             }.onFailure { e ->
                 if (e is SecurityException) {
-                    _state.update { it.copy(permission = PermissionUiState.DENIED, searchingMessages = false) }
-                } else if (_state.value.query == query) {
-                    _state.update { it.copy(searchHits = emptyList(), searchingMessages = false) }
+                    _state.update {
+                        it.copy(
+                            permission = PermissionUiState.DENIED,
+                            searchingMessages = false,
+                            loadingMoreSearch = false,
+                        )
+                    }
+                } else if (_state.value.query.trim() == query) {
+                    _state.update {
+                        it.copy(
+                            searchHits = emptyList(),
+                            searchingMessages = false,
+                            searchHasMore = false,
+                            loadingMoreSearch = false,
+                        )
+                    }
                 }
             }
         }
     }
 
-    fun clearQuery() = onQueryChange("")
+    fun loadMoreSearch() {
+        val current = _state.value
+        val query = current.query.trim()
+        if (query.isEmpty() || current.searchingMessages || current.loadingMoreSearch || !current.searchHasMore) return
+        val offset = searchOffset
+        _state.update { it.copy(loadingMoreSearch = true) }
+        searchJob = viewModelScope.launch {
+            val result = io { repository.searchMessages(query, SEARCH_LIMIT + 1, offset) }
+            result.onSuccess { hits ->
+                if (_state.value.query.trim() != query) return@onSuccess
+                searchOffset = offset + minOf(hits.size, SEARCH_LIMIT)
+                _state.update {
+                    it.copy(
+                        searchHits = SearchPaging.merge(it.searchHits, hits.take(SEARCH_LIMIT)),
+                        searchHasMore = hits.size > SEARCH_LIMIT,
+                        loadingMoreSearch = false,
+                    )
+                }
+            }.onFailure { e ->
+                if (e is SecurityException) {
+                    _state.update { it.copy(permission = PermissionUiState.DENIED, loadingMoreSearch = false) }
+                } else {
+                    _state.update { it.copy(loadingMoreSearch = false) }
+                    _events.tryEmit(MessagesEvent.Message("加载更多失败，请稍后重试"))
+                }
+            }
+        }
+    }
 
     // ---------- 会话列表 ----------
 
@@ -186,10 +356,140 @@ class MessagesViewModel(
                     summary
                 }
             }
+        val ordered = ConversationOrder.sort(merged, pinnedKeys)
         return copy(
-            conversations = merged,
-            filteredConversations = ConversationSearch.filter(merged, query),
+            conversations = ordered,
+            filteredConversations = ConversationSearch.filter(ordered, query),
+            recentRecipients = RecipientSuggestions.recent(ordered, RECENT_RECIPIENT_LIMIT),
+            pinnedKeys = pinnedKeys.toSet(),
         )
+    }
+
+    // ---------- 草稿与本地叠加层持久化 ----------
+
+    private fun draftKey(address: String) = KEY_DRAFT_PREFIX + ConversationOrder.key(address)
+
+    private fun loadDraft(address: String): String =
+        if (address.isBlank()) "" else prefs.getString(draftKey(address), "").orEmpty()
+
+    private fun saveDraft(address: String, text: String) {
+        if (address.isBlank()) return
+        val key = draftKey(address)
+        if (text.isEmpty()) {
+            prefs.edit().remove(key).apply()
+        } else {
+            prefs.edit().putString(key, text).apply()
+        }
+    }
+
+    private fun restoreLocalSent() {
+        localSent.clear()
+        overlayNames.clear()
+        pendingLocalTokens.clear()
+        val raw = prefs.getString(KEY_LOCAL_SENT, null) ?: return
+        val messages = runCatching { SentOverlayCodec.decode(raw) }.getOrDefault(emptyList())
+        for (message in messages) {
+            val key = SentOverlay.addressKey(message.address)
+            localSent.getOrPut(key) { ArrayList() } += message
+            if (message.id <= nextLocalId) nextLocalId = message.id - 1
+        }
+    }
+
+    private fun persistLocalOverlay() {
+        val all = localSent.values.flatten()
+        if (all.isEmpty()) {
+            prefs.edit().remove(KEY_LOCAL_SENT).apply()
+        } else {
+            prefs.edit().putString(KEY_LOCAL_SENT, SentOverlayCodec.encode(all)).apply()
+        }
+    }
+
+    /** 发送回执失败：撤回尚未真正发出的本地叠加层消息，避免界面误以为发送成功。 */
+    private fun markLocalFailed(localId: Long) {
+        pendingLocalTokens.values.removeAll { it == localId }
+        var changed = false
+        val iterator = localSent.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.removeAll { it.id == localId }) {
+                changed = true
+                if (entry.value.isEmpty()) iterator.remove()
+            }
+        }
+        if (!changed) return
+        persistLocalOverlay()
+        _state.update { st ->
+            val chat = st.chat
+            val updatedChat = if (chat != null && chat.messages.any { it.id == localId }) {
+                chat.copy(messages = chat.messages.filterNot { it.id == localId })
+            } else {
+                chat
+            }
+            st.copy(chat = updatedChat).withDisplayed()
+        }
+    }
+
+    // ---------- 多 SIM ----------
+
+    private fun loadSimOptions() {
+        viewModelScope.launch {
+            val result = io { repository.loadSimOptions() }
+            result.onSuccess { options ->
+                val saved = prefs.getInt(KEY_SIM, -1)
+                val selected = if (options.size > 1 && options.any { it.subscriptionId == saved }) saved else null
+                _state.update { it.copy(simOptions = options, selectedSimId = selected) }
+            }
+        }
+    }
+
+    fun selectSim(subscriptionId: Int?) {
+        prefs.edit().putInt(KEY_SIM, subscriptionId ?: -1).apply()
+        _state.update { st ->
+            st.copy(selectedSimId = if (st.simOptions.size > 1) subscriptionId else null)
+        }
+    }
+
+    private fun selectedSubscription(): Int? =
+        if (_state.value.simOptions.size > 1) _state.value.selectedSimId else null
+
+    // ---------- 通讯录选择 ----------
+
+    fun openContactPicker() {
+        _state.update { it.copy(contactPickerOpen = true, contactQuery = "", contactsLoading = true) }
+        viewModelScope.launch {
+            val result = io { repository.loadContacts() }
+            result.onSuccess { list ->
+                _state.update { it.copy(contacts = list, contactsLoading = false) }
+            }.onFailure {
+                _state.update { it.copy(contacts = emptyList(), contactsLoading = false) }
+            }
+        }
+    }
+
+    fun closeContactPicker() {
+        _state.update { it.copy(contactPickerOpen = false, contactQuery = "") }
+    }
+
+    fun onContactQueryChange(query: String) {
+        _state.update { it.copy(contactQuery = query) }
+    }
+
+    fun pickContact(contact: ContactItem) {
+        pickRecipient(contact.number, contact.name)
+        closeContactPicker()
+    }
+
+    /** 从最近联系人等快捷入口填入收件人（保留联系人名称）。 */
+    fun pickRecipient(address: String, name: String?) {
+        _state.update { st ->
+            val chat = st.chat ?: return@update st
+            if (!chat.isNew || chat.sending) return@update st
+            st.copy(
+                contactPickerOpen = false,
+                contactQuery = "",
+                chat = chat.copy(address = address, contactName = name),
+            )
+        }
     }
 
     // ---------- 对话页 ----------
@@ -207,6 +507,8 @@ class MessagesViewModel(
                 filteredConversations = it.conversations,
                 searchHits = emptyList(),
                 searchingMessages = false,
+                searchHasMore = false,
+                loadingMoreSearch = false,
                 chat = ChatUiState(
                     threadId = conversation.threadId,
                     address = conversation.address,
@@ -214,6 +516,7 @@ class MessagesViewModel(
                     isNew = false,
                     loading = true,
                     focusMessageId = focusMessageId,
+                    draft = loadDraft(conversation.address),
                 ),
             )
         }
@@ -249,6 +552,8 @@ class MessagesViewModel(
                 filteredConversations = it.conversations,
                 searchHits = emptyList(),
                 searchingMessages = false,
+                searchHasMore = false,
+                loadingMoreSearch = false,
                 chat = ChatUiState(isNew = true, loading = false),
             )
         }
@@ -329,10 +634,13 @@ class MessagesViewModel(
     }
 
     fun onDraftChange(text: String) {
+        val chat = _state.value.chat ?: return
+        if (chat.sending) return
+        saveDraft(chat.address, text)
         _state.update { st ->
-            val chat = st.chat ?: return@update st
-            if (chat.sending) return@update st
-            st.copy(chat = chat.copy(draft = text))
+            val cur = st.chat ?: return@update st
+            if (cur.sending) return@update st
+            st.copy(chat = cur.copy(draft = text))
         }
     }
 
@@ -344,7 +652,7 @@ class MessagesViewModel(
         _state.update { st ->
             val chat = st.chat ?: return@update st
             if (!chat.isNew || chat.sending) return@update st
-            st.copy(chat = chat.copy(address = text))
+            st.copy(chat = chat.copy(address = text, contactName = null))
         }
     }
 
@@ -367,14 +675,17 @@ class MessagesViewModel(
             st.chat?.let { st.copy(chat = it.copy(sending = true)) } ?: st
         }
         viewModelScope.launch {
+            val token = UUID.randomUUID().toString()
+            val subscriptionId = selectedSubscription()
             val result = io {
-                val outcome = repository.sendSms(recipient, body)
+                val outcome = repository.sendSms(recipient, body, token, subscriptionId)
                 val name = chat.contactName ?: if (outcome.persisted) repository.resolveContactName(recipient) else null
                 outcome to name
             }
             result.onSuccess { (outcome, name) ->
                 val key = SentOverlay.addressKey(recipient)
                 val threadId = outcome.threadId ?: chat.threadId
+                clearDraftFor(recipient, chat.address)
                 if (outcome.persisted) {
                     _state.update { st ->
                         val cur = st.chat ?: return@update st
@@ -403,6 +714,8 @@ class MessagesViewModel(
                     )
                     localSent.getOrPut(key) { ArrayList() } += local
                     if (name != null) overlayNames[key] = name
+                    pendingLocalTokens[token] = local.id
+                    persistLocalOverlay()
                     _state.update { st ->
                         val cur = st.chat ?: return@update st
                         st.copy(
@@ -431,6 +744,13 @@ class MessagesViewModel(
                 }
                 _events.tryEmit(MessagesEvent.Message(errorMessage(e, "发送失败，请稍后重试")))
             }
+        }
+    }
+
+    private fun clearDraftFor(recipient: String, originalAddress: String) {
+        saveDraft(recipient, "")
+        if (ConversationOrder.key(originalAddress) != ConversationOrder.key(recipient)) {
+            saveDraft(originalAddress, "")
         }
     }
 
@@ -470,8 +790,41 @@ class MessagesViewModel(
         }
     }
 
-    fun requestDeleteActionSheetTarget() {
-        val target = _state.value.actionSheet ?: return
+    /** 长按短信中的验证码：仅当正文里确实能提取到验证码时复制。 */
+    fun copyActionSheetCode() {
+        val target = _state.value.actionSheet as? LongPressTarget.MessageItem ?: return
+        val code = VerificationCode.extract(target.message.body) ?: return
+        _state.update { it.copy(actionSheet = null) }
+        val clipboard = appContext.getSystemService(ClipboardManager::class.java)
+        if (clipboard == null) {
+            _events.tryEmit(MessagesEvent.Message("无法访问剪贴板"))
+            return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("验证码", code))
+        _events.tryEmit(MessagesEvent.Message("已复制验证码 $code"))
+    }
+
+    /** 置顶 / 取消置顶会话（保存在应用私有存储中）。 */
+    fun togglePin(conversation: ConversationSummary) {
+        val key = ConversationOrder.key(conversation.address)
+        val nowPinned = if (key in pinnedKeys) {
+            pinnedKeys.remove(key)
+            false
+        } else {
+            pinnedKeys.add(key)
+            true
+        }
+        prefs.edit().putStringSet(KEY_PINNED, HashSet(pinnedKeys)).apply()
+        _state.update {
+            it.copy(actionSheet = null, pinnedKeys = pinnedKeys.toSet()).withDisplayed()
+        }
+        _events.tryEmit(MessagesEvent.Message(if (nowPinned) "已置顶会话" else "已取消置顶"))
+    }
+
+    /** 当前长按的会话是否已置顶。 */
+    fun isPinned(address: String): Boolean = ConversationOrder.key(address) in pinnedKeys
+
+    fun requestDeleteActionSheetTarget() {        val target = _state.value.actionSheet ?: return
         _state.update { st ->
             when (target) {
                 is LongPressTarget.Conversation -> {
@@ -511,6 +864,8 @@ class MessagesViewModel(
         val dialog = _state.value.confirm ?: return
         when (dialog.action) {
             ConfirmAction.DISCARD_CHAT -> {
+                val address = _state.value.chat?.address
+                if (address != null) saveDraft(address, "")
                 _state.update { it.copy(confirm = null) }
                 closeChatNow()
             }
@@ -524,6 +879,7 @@ class MessagesViewModel(
         val key = SentOverlay.addressKey(conversation.address)
         val local = localSent.remove(key)
         overlayNames.remove(key)
+        persistLocalOverlay()
         viewModelScope.launch {
             val result = io { repository.deleteConversation(conversation.threadId, conversation.address) }
             result.onSuccess {
@@ -535,7 +891,10 @@ class MessagesViewModel(
                     _state.update { it.withDisplayed() }
                     _events.tryEmit(MessagesEvent.Message("已删除会话"))
                 } else {
-                    if (local != null) localSent[key] = local
+                    if (local != null) {
+                        localSent[key] = local
+                        persistLocalOverlay()
+                    }
                     _state.update { it.withDisplayed() }
                     _events.tryEmit(MessagesEvent.Message(errorMessage(e, "删除失败，请稍后重试")))
                 }
@@ -549,6 +908,7 @@ class MessagesViewModel(
         if (message.id < 0) {
             localSent[key]?.removeAll { it.id == message.id }
             if (localSent[key]?.isEmpty() == true) localSent.remove(key)
+            persistLocalOverlay()
             _state.update { st ->
                 val chat = st.chat
                 val updatedChat = if (chat != null && SentOverlay.addressKey(chat.address) == key) {
@@ -602,8 +962,13 @@ class MessagesViewModel(
     companion object {
         private const val PREFS_NAME = "messages_prefs"
         private const val KEY_PERMISSION_REQUESTED = "permission_requested"
+        private const val KEY_PINNED = "pinned_keys"
+        private const val KEY_LOCAL_SENT = "local_sent_overlay"
+        private const val KEY_SIM = "selected_subscription_id"
+        private const val KEY_DRAFT_PREFIX = "draft_"
         private const val SEARCH_DEBOUNCE_MS = 250L
         private const val SEARCH_LIMIT = 50
+        private const val RECENT_RECIPIENT_LIMIT = 5
 
         fun factory(repository: MessagesRepository, appContext: Context): ViewModelProvider.Factory = viewModelFactory {
             initializer {

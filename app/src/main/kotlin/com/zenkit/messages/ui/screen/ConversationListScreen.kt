@@ -90,6 +90,7 @@ import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.time.MessageTime
+import com.zenkit.messages.ui.ConversationOrder
 import com.zenkit.messages.ui.MessagesUiState
 import com.zenkit.messages.ui.MessagesViewModel
 import com.zenkit.messages.ui.components.ConversationAvatar
@@ -203,6 +204,15 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                 )
             }
 
+            if (!state.isDefaultSms && !searching && state.permission == com.zenkit.messages.ui.PermissionUiState.GRANTED) {
+                DefaultSmsBanner(
+                    onSetDefault = {
+                        haptics.tick()
+                        viewModel.requestDefaultSms()
+                    },
+                )
+            }
+
             val contentState = when {
                 state.loading && state.conversations.isEmpty() -> ListContentState.LOADING
                 state.error != null && state.conversations.isEmpty() -> ListContentState.ERROR
@@ -277,6 +287,7 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                                             shape = groupedShape(index, state.conversations.size),
                                             animateIn = animatedIds.add(key),
                                             appearDelay = minOf(index, 8) * 26,
+                                            pinned = ConversationOrder.key(conversation.address) in state.pinnedKeys,
                                             onClick = { viewModel.openConversation(conversation) },
                                             onLongClick = { viewModel.onConversationLongPress(conversation) },
                                         )
@@ -487,6 +498,7 @@ private fun SearchResults(
                             shape = groupedShape(index, state.filteredConversations.size),
                             animateIn = animatedIds.add("c-${conversationKey(conversation)}"),
                             appearDelay = minOf(index, 8) * 26,
+                            pinned = ConversationOrder.key(conversation.address) in state.pinnedKeys,
                             onClick = { viewModel.openConversation(conversation) },
                             onLongClick = { viewModel.onConversationLongPress(conversation) },
                         )
@@ -509,8 +521,77 @@ private fun SearchResults(
                             onClick = { viewModel.openSearchHit(hit) },
                         )
                     }
+                    if (state.searchHasMore) {
+                        item(key = "load-more-hits") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (state.loadingMoreSearch) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = palette.accent,
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("正在加载…", style = MaterialTheme.typography.bodyMedium, color = palette.muted)
+                                } else {
+                                    PillButton(
+                                        label = "加载更多",
+                                        primary = false,
+                                        icon = MessagesIconKind.Refresh,
+                                        onClick = viewModel::loadMoreSearch,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DefaultSmsBanner(onSetDefault: () -> Unit) {
+    val palette = LocalMessagesPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.accentSoft)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "未设为默认短信应用，发送记录与通知可能无法保存",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.onAccentSoft,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .pressScale(interaction, pressedScale = 0.94f)
+                .clip(MessagesShapes.Pill)
+                .background(palette.accent)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                ) { onSetDefault() }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "设为默认",
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                color = palette.onAccent,
+            )
         }
     }
 }
@@ -670,6 +751,7 @@ private fun ConversationRow(
     shape: Shape,
     animateIn: Boolean,
     appearDelay: Int,
+    pinned: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -732,6 +814,21 @@ private fun ConversationRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (pinned) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(MessagesShapes.Pill)
+                            .background(palette.accentSoft)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "置顶",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = palette.onAccentSoft,
+                        )
+                    }
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = timeLabel,

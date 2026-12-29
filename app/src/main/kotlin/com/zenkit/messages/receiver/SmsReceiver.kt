@@ -3,6 +3,8 @@ package com.zenkit.messages.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.provider.Telephony
+import com.zenkit.messages.permissions.MessagesPermissions
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -17,10 +19,21 @@ object SmsRefreshBus {
     }
 }
 
+/**
+ * 非默认短信应用收到 SMS_RECEIVED 时只刷新列表并弹出通知；
+ * 默认短信应用由 SmsDeliverReceiver 负责写入系统短信库，避免重复。
+ */
 class SmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
-        if (intent?.action == "android.provider.Telephony.SMS_RECEIVED") {
-            SmsRefreshBus.notifyChanged()
+        if (context == null || intent == null) return
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        if (MessagesPermissions.isDefaultSmsApp(context)) return
+        val incoming = IncomingSms.parse(intent)
+        if (incoming.isNotEmpty()) {
+            SmsNotifier.ensureChannel(context)
+            val now = System.currentTimeMillis()
+            incoming.forEach { SmsNotifier.notifyIncoming(context, it.address, it.body, now) }
         }
+        SmsRefreshBus.notifyChanged()
     }
 }

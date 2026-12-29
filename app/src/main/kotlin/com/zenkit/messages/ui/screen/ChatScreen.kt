@@ -42,9 +42,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -79,7 +81,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.format.PhoneNumber
+import com.zenkit.messages.domain.model.ConversationSummary
+import com.zenkit.messages.domain.model.SimOption
 import com.zenkit.messages.domain.model.SmsMessage
+import com.zenkit.messages.domain.chat.QuickReplies
+import com.zenkit.messages.domain.sms.SmsRules
 import com.zenkit.messages.domain.sms.SmsSegments
 import com.zenkit.messages.domain.time.MessageTime
 import com.zenkit.messages.ui.ChatScrollTarget
@@ -95,7 +101,13 @@ import java.time.ZoneId
 import kotlinx.coroutines.delay
 
 @Composable
-fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
+fun ChatScreen(
+    chat: ChatUiState,
+    recentRecipients: List<ConversationSummary>,
+    simOptions: List<SimOption>,
+    selectedSimId: Int?,
+    viewModel: MessagesViewModel,
+) {
     val palette = LocalMessagesPalette.current
     val haptics = rememberMessagesHaptics()
     val zone = remember { ZoneId.systemDefault() }
@@ -268,12 +280,60 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
+            if (chat.isNew && chat.address.isBlank() && recentRecipients.isNotEmpty()) {
+                SuggestionRow(label = "最近联系人") {
+                    recentRecipients.forEach { item ->
+                        SuggestionChip(
+                            label = ConversationDisplay.title(item.address, item.contactName),
+                            onClick = { viewModel.pickRecipient(item.address, item.contactName) },
+                        )
+                    }
+                }
+            }
+            if (simOptions.size > 1) {
+                SuggestionRow(label = "发送卡") {
+                    SuggestionChip(
+                        label = "默认",
+                        selected = selectedSimId == null,
+                        onClick = { viewModel.selectSim(null) },
+                    )
+                    simOptions.forEach { sim ->
+                        SuggestionChip(
+                            label = sim.label,
+                            selected = selectedSimId == sim.subscriptionId,
+                            onClick = { viewModel.selectSim(sim.subscriptionId) },
+                        )
+                    }
+                }
+            }
+            if (chat.draft.isBlank() && !chat.sending && !chat.loading && chat.address.isNotBlank()) {
+                SuggestionRow(label = "快捷回复") {
+                    QuickReplies.DEFAULTS.forEach { reply ->
+                        SuggestionChip(
+                            label = reply,
+                            onClick = { viewModel.onDraftChange(reply) },
+                        )
+                    }
+                }
+            }
             if (chat.isNew) {
                 RecipientRow(
                     value = chat.address,
                     enabled = !chat.sending,
                     onChange = viewModel::onRecipientChange,
+                    onPickContact = viewModel::openContactPicker,
                 )
+                val recipientError = if (chat.address.isNotBlank()) SmsRules.recipientError(chat.address) else null
+                if (recipientError != null) {
+                    Text(
+                        text = recipientError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.danger,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 22.dp, end = 22.dp, top = 2.dp),
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
             }
             AnimatedVisibility(
@@ -570,10 +630,69 @@ private fun MessageBubble(
 }
 
 @Composable
+private fun SuggestionRow(
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            color = palette.muted,
+            maxLines = 1,
+        )
+        content()
+    }
+}
+
+@Composable
+private fun SuggestionChip(
+    label: String,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .pressScale(interaction, pressedScale = 0.95f)
+            .clip(MessagesShapes.Pill)
+            .background(if (selected) palette.accent else palette.surface)
+            .border(1.dp, if (selected) palette.accent else palette.hairline, MessagesShapes.Pill)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            }
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+            color = if (selected) palette.onAccent else palette.text,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun RecipientRow(
     value: String,
     enabled: Boolean,
     onChange: (String) -> Unit,
+    onPickContact: () -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
     var focused by remember { mutableStateOf(false) }
@@ -618,6 +737,28 @@ private fun RecipientRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused = it.isFocused },
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        val pickInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .pressScale(pickInteraction, pressedScale = 0.94f)
+                .clip(MessagesShapes.Pill)
+                .background(palette.accentSoft)
+                .clickable(
+                    interactionSource = pickInteraction,
+                    indication = LocalIndication.current,
+                    enabled = enabled,
+                    onClick = onPickContact,
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "通讯录",
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                color = palette.onAccentSoft,
             )
         }
     }

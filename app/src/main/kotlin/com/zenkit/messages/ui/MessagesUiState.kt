@@ -1,7 +1,9 @@
 package com.zenkit.messages.ui
 
+import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
+import com.zenkit.messages.domain.model.SimOption
 import com.zenkit.messages.domain.model.SmsMessage
 
 enum class PermissionUiState {
@@ -43,19 +45,30 @@ data class ChatUiState(
 data class MessagesUiState(
     val permission: PermissionUiState = PermissionUiState.CHECKING,
     val loading: Boolean = false,
-    /** 全部会话（已合并本地已发送叠加层），用于计数。 */
+    /** 全部会话（已合并本地已发送叠加层并按置顶排序），用于计数。 */
     val conversations: List<ConversationSummary> = emptyList(),
     /** 按搜索关键词过滤后的会话。 */
     val filteredConversations: List<ConversationSummary> = emptyList(),
     val query: String = "",
-    /** 短信正文全文搜索命中项。 */
+    /** 短信全文搜索命中项。 */
     val searchHits: List<MessageSearchHit> = emptyList(),
     val searchingMessages: Boolean = false,
+    val searchHasMore: Boolean = false,
+    val loadingMoreSearch: Boolean = false,
     val error: String? = null,
     val screen: MessagesScreen = MessagesScreen.LIST,
     val chat: ChatUiState? = null,
     val confirm: ConfirmDialogState? = null,
     val actionSheet: LongPressTarget? = null,
+    val isDefaultSms: Boolean = false,
+    val pinnedKeys: Set<String> = emptySet(),
+    val recentRecipients: List<ConversationSummary> = emptyList(),
+    val simOptions: List<SimOption> = emptyList(),
+    val selectedSimId: Int? = null,
+    val contactPickerOpen: Boolean = false,
+    val contactQuery: String = "",
+    val contacts: List<ContactItem> = emptyList(),
+    val contactsLoading: Boolean = false,
 ) {
     val totalCount: Int get() = conversations.size
     val unreadCount: Int get() = conversations.count { it.unreadCount > 0 }
@@ -82,4 +95,5 @@ data class ConfirmDialogState(
 sealed interface MessagesEvent {
     data class Message(val text: String) : MessagesEvent
     data object RequestPermission : MessagesEvent
+    data object RequestDefaultSms : MessagesEvent
 }

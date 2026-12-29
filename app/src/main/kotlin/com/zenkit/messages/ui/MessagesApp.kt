@@ -33,7 +33,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -45,6 +50,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,8 +64,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zenkit.messages.domain.contacts.ContactSearch
 import com.zenkit.messages.domain.format.ConversationDisplay
+import com.zenkit.messages.domain.sms.VerificationCode
 import com.zenkit.messages.permissions.MessagesPermissions
+import kotlinx.coroutines.launch
 import com.zenkit.messages.ui.components.MessagesIcon
 import com.zenkit.messages.ui.components.MessagesIconKind
 import com.zenkit.messages.ui.components.pressScale
@@ -79,6 +88,7 @@ fun MessagesApp(viewModel: MessagesViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val palette = LocalMessagesPalette.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // 退场动画期间保留上一帧的会话数据，避免内容瞬间空白
@@ -87,10 +97,37 @@ fun MessagesApp(viewModel: MessagesViewModel) {
         state.chat?.let { lastChat = it }
     }
 
+    fun showSnack(text: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(text)
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
         viewModel.onPermissionResult()
+    }
+    val optionalLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        viewModel.onPermissionResult()
+    }
+    var optionalPrompted by remember { mutableStateOf(false) }
+    LaunchedEffect(state.permission, state.isDefaultSms) {
+        if (state.permission == PermissionUiState.GRANTED && !optionalPrompted) {
+            val missing = MessagesPermissions.missingOptional(context)
+            if (missing.isNotEmpty()) {
+                optionalPrompted = true
+                runCatching { optionalLauncher.launch(missing) }
+            }
+        }
+    }
+    val defaultSmsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { _ ->
+        viewModel.onResume()
     }
 
     LaunchedEffect(viewModel) {
@@ -101,7 +138,19 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                     snackbarHostState.showSnackbar(event.text)
                 }
                 MessagesEvent.RequestPermission -> {
-                    runCatching { permissionLauncher.launch(MessagesPermissions.ALL) }
+                    runCatching { permissionLauncher.launch(MessagesPermissions.CORE) }
+                }
+                MessagesEvent.RequestDefaultSms -> {
+                    val intent = MessagesPermissions.createRequestDefaultSmsIntent(context)
+                    if (intent == null) {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("当前系统不支持设置默认短信应用")
+                    } else {
+                        runCatching { defaultSmsLauncher.launch(intent) }.onFailure {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar("无法打开默认短信设置")
+                        }
+                    }
                 }
             }
         }
@@ -122,7 +171,9 @@ fun MessagesApp(viewModel: MessagesViewModel) {
             PermissionUiState.ONBOARDING, PermissionUiState.DENIED -> PermissionScreen(
                 mode = state.permission,
                 onAllow = viewModel::requestPermission,
-                onOpenSettings = { MessagesPermissions.openAppSettings(context) },
+                onOpenSettings = {
+                    if (!MessagesPermissions.openAppSettings(context)) showSnack("无法打开系统设置")
+                },
             )
             PermissionUiState.GRANTED -> {
                 val route = if (state.screen == MessagesScreen.CHAT && state.chat != null) {
@@ -160,7 +211,15 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                 ) { target ->
                     when (target) {
                         AppRoute.LIST -> ConversationListScreen(state = state, viewModel = viewModel)
-                        AppRoute.CHAT -> chatForDisplay?.let { ChatScreen(chat = it, viewModel = viewModel) }
+                        AppRoute.CHAT -> chatForDisplay?.let {
+                            ChatScreen(
+                                chat = it,
+                                recentRecipients = state.recentRecipients,
+                                simOptions = state.simOptions,
+                                selectedSimId = state.selectedSimId,
+                                viewModel = viewModel,
+                            )
+                        }
                     }
                 }
             }
@@ -187,10 +246,20 @@ fun MessagesApp(viewModel: MessagesViewModel) {
 
     ActionSheetHost(
         target = state.actionSheet,
+        pinned = (state.actionSheet as? LongPressTarget.Conversation)
+            ?.let { viewModel.isPinned(it.conversation.address) } ?: false,
         onCopy = viewModel::copyActionSheetTarget,
+        onCopyCode = viewModel::copyActionSheetCode,
+        onTogglePin = {
+            (state.actionSheet as? LongPressTarget.Conversation)?.let { viewModel.togglePin(it.conversation) }
+        },
         onDelete = viewModel::requestDeleteActionSheetTarget,
         onDismiss = viewModel::dismissActionSheet,
     )
+
+    if (state.contactPickerOpen) {
+        ContactPickerDialog(state = state, viewModel = viewModel)
+    }
 
     state.confirm?.let { dialog ->
         ConfirmDialog(
@@ -201,6 +270,128 @@ fun MessagesApp(viewModel: MessagesViewModel) {
     }
 }
 
+@Composable
+private fun ContactPickerDialog(state: MessagesUiState, viewModel: MessagesViewModel) {
+    val palette = LocalMessagesPalette.current
+    val filtered = remember(state.contacts, state.contactQuery) {
+        ContactSearch.filter(state.contacts, state.contactQuery, limit = 60)
+    }
+    Dialog(
+        onDismissRequest = viewModel::closeContactPicker,
+        properties = DialogProperties(usePlatformDefaultWidth = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(26.dp))
+                .background(palette.surface)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            Text(
+                text = "选择联系人",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.text,
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MessagesShapes.Pill)
+                    .background(palette.surfaceAlt)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                if (state.contactQuery.isEmpty()) {
+                    Text(
+                        text = "搜索姓名或号码",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                    )
+                }
+                BasicTextField(
+                    value = state.contactQuery,
+                    onValueChange = viewModel::onContactQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.text),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            when {
+                state.contactsLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
+                    }
+                }
+
+                filtered.isEmpty() -> {
+                    Text(
+                        text = if (!MessagesPermissions.hasContacts(LocalContext.current)) {
+                            "未授予联系人权限，可在系统设置中开启"
+                        } else if (state.contacts.isEmpty()) {
+                            "通讯录中没有联系人"
+                        } else {
+                            "没有匹配的联系人"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                    )
+                }
+
+                else -> {
+                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                        items(filtered, key = { "${it.name}-${it.number}" }) { contact ->
+                            val interaction = remember { MutableInteractionSource() }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pressScale(interaction, pressedScale = 0.97f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = LocalIndication.current,
+                                    ) { viewModel.pickContact(contact) }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = contact.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = palette.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = contact.number,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.muted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                DialogActionButton(
+                    label = "关闭",
+                    container = palette.surfaceAlt,
+                    content = palette.text,
+                    onClick = viewModel::closeContactPicker,
+                )
+            }
+        }
+    }
+}
+
 /**
  * 长按操作面板：底部弹出，带遮罩淡入与面板上滑 / 下滑退出动画。
  * 目标被清除后保留 [displayed] 直到退场动画结束。
@@ -208,7 +399,10 @@ fun MessagesApp(viewModel: MessagesViewModel) {
 @Composable
 private fun ActionSheetHost(
     target: LongPressTarget?,
+    pinned: Boolean,
     onCopy: () -> Unit,
+    onCopyCode: () -> Unit,
+    onTogglePin: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -257,7 +451,10 @@ private fun ActionSheetHost(
             )
             ActionSheetPanel(
                 target = current,
+                pinned = pinned,
                 onCopy = onCopy,
+                onCopyCode = onCopyCode,
+                onTogglePin = onTogglePin,
                 onDelete = onDelete,
                 onDismiss = onDismiss,
                 modifier = Modifier
@@ -274,7 +471,10 @@ private fun ActionSheetHost(
 @Composable
 private fun ActionSheetPanel(
     target: LongPressTarget,
+    pinned: Boolean,
     onCopy: () -> Unit,
+    onCopyCode: () -> Unit,
+    onTogglePin: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -283,16 +483,19 @@ private fun ActionSheetPanel(
     val haptics = rememberMessagesHaptics()
     val title: String
     val subtitle: String
+    val verificationCode: String?
     when (target) {
         is LongPressTarget.Conversation -> {
             val conversation = target.conversation
             title = ConversationDisplay.title(conversation.address, conversation.contactName)
             subtitle = conversation.snippet
+            verificationCode = null
         }
         is LongPressTarget.MessageItem -> {
             val message = target.message
             title = ConversationDisplay.title(message.address, null)
             subtitle = ConversationDisplay.snippet(message.body)
+            verificationCode = VerificationCode.extract(message.body)
         }
     }
     Column(
@@ -345,6 +548,32 @@ private fun ActionSheetPanel(
                 onCopy()
             },
         )
+        if (verificationCode != null) {
+            ActionSheetRow(
+                icon = MessagesIconKind.Check,
+                label = "复制验证码 $verificationCode",
+                tint = palette.text,
+                iconTint = palette.onAccentSoft,
+                iconBackground = palette.accentSoft,
+                onClick = {
+                    haptics.tick()
+                    onCopyCode()
+                },
+            )
+        }
+        if (target is LongPressTarget.Conversation) {
+            ActionSheetRow(
+                icon = MessagesIconKind.Check,
+                label = if (pinned) "取消置顶" else "置顶会话",
+                tint = palette.text,
+                iconTint = palette.onAccentSoft,
+                iconBackground = palette.accentSoft,
+                onClick = {
+                    haptics.tick()
+                    onTogglePin()
+                },
+            )
+        }
         ActionSheetRow(
             icon = MessagesIconKind.Delete,
             label = "删除",
