@@ -83,4 +83,22 @@ class RecentlyDeletedTest {
         assertEquals("仍可解析", decoded[0].body)
         assertEquals(7L, decoded[1].id)
     }
+
+    @Test
+    fun codecRoundTripKeepsCarriageReturnAndTrailingBackslash() {
+        val items = listOf(
+            item(id = 11L, deletedAt = 300L, body = "回车\r结束", contactName = "李四"),
+            item(id = 12L, deletedAt = 301L, body = "尾随反斜杠\\"),
+        )
+        assertEquals(items, RecentlyDeletedCodec.decode(RecentlyDeletedCodec.encode(items)))
+    }
+
+    @Test
+    fun decodeKeepsUnknownEscapesLiteralAndRejectsBadLocalOnlyFlag() {
+        // 不认识的转义与末尾孤立反斜杠都原样保留
+        val decoded = RecentlyDeletedCodec.decode("9\t10086\t\t1000\tINBOX\t1\t5\t0\t4\ta\\qb\\").single()
+        assertEquals("a\\qb\\", decoded.body)
+        // localOnly 字段非法时整行丢弃
+        assertTrue(RecentlyDeletedCodec.decode("9\t10086\t\t1000\tINBOX\t1\t5\tX\t4\tbody").isEmpty())
+    }
 }

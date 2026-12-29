@@ -61,4 +61,17 @@ class SentOverlayCodecTest {
         assertEquals("保留", decoded.single().body)
         assertEquals(-2L, decoded.single().id)
     }
+
+    @Test
+    fun roundTripKeepsCarriageReturnAndTrailingBackslash() {
+        val list = listOf(message(id = -3, body = "回车\r结尾\\"))
+        assertEquals(list, SentOverlayCodec.decode(SentOverlayCodec.encode(list)))
+    }
+
+    @Test
+    fun decodeKeepsUnknownEscapesLiteralAndRejectsNonNumericId() {
+        val decoded = SentOverlayCodec.decode("-5\t\t10086\t1000\tSENT\t1\ta\\qb\\").single()
+        assertEquals("a\\qb\\", decoded.body)
+        assertTrue(SentOverlayCodec.decode("abc\t\t10086\t1000\tSENT\t1\tbody").isEmpty())
+    }
 }

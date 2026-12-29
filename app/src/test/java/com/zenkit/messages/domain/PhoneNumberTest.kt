@@ -78,4 +78,11 @@ class PhoneNumberTest {
         assertTrue(PhoneNumber.isValid("+86 138 0013 8000"))
         assertFalse(PhoneNumber.isValid("1234567890123456"))
     }
+
+    @Test
+    fun formatKeepsUnusualLandlineLengthWithoutGrouping() {
+        // 区号后仅 6 位：不满足 7 / 8 位分组规则，只按区号切开
+        assertEquals("0755 123456", PhoneNumber.format("0755-123456"))
+        assertEquals("0755 1234 5678", PhoneNumber.format("0755-12345678"))
+    }
 }

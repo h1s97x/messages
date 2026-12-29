@@ -54,4 +54,14 @@ class SendToParserTest {
         assertNull(SendToParser.parse("http://example.com"))
         assertEquals(SendToRequest("10086"), SendToParser.parse("sms:10086?body="))
     }
+
+    @Test
+    fun skipsQueryPairsWithoutKeyAndToleratesBrokenPercentEscapes() {
+        assertEquals(SendToRequest("10086", "正文"), SendToParser.parse("sms:10086?flag&body=%E6%AD%A3%E6%96%87"))
+        assertEquals(SendToRequest("10086", "正文"), SendToParser.parse("sms:10086?=x&body=%E6%AD%A3%E6%96%87"))
+        assertEquals(SendToRequest("10086", "100%"), SendToParser.parse("sms:10086?body=100%"))
+        assertEquals(SendToRequest("10086", "a%2"), SendToParser.parse("sms:10086?body=a%2"))
+        assertEquals(SendToRequest("10086", "%ZZ"), SendToParser.parse("sms:10086?body=%ZZ"))
+        assertEquals(SendToRequest("10086", "中文"), SendToParser.parse("sms:10086?BODY=%E4%B8%AD%E6%96%87"))
+    }
 }

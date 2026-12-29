@@ -50,4 +50,20 @@ class MessagesSettingsCodecTest {
         assertEquals(MessagesSettings(), settings)
         assertEquals(null, settings.autoDelete.byDays)
     }
+
+    @Test
+    fun roundTripEscapesCarriageReturnAndTrailingBackslash() {
+        val settings = MessagesSettings(
+            blockRules = BlockRules(keywords = setOf("带\r回车", "结尾\\")),
+        )
+        assertEquals(settings, MessagesSettingsCodec.decode(MessagesSettingsCodec.encode(settings)))
+    }
+
+    @Test
+    fun decodeTrimsEntriesAndKeepsUnknownEscapesLiteral() {
+        val raw = "blockNumbers= 13800138000 \u001f\u001f 10086 \nblockKeywords=a\\qb\\"
+        val settings = MessagesSettingsCodec.decode(raw)
+        assertEquals(setOf("13800138000", "10086"), settings.blockRules.numbers)
+        assertEquals(setOf("a\\qb\\"), settings.blockRules.keywords)
+    }
 }

@@ -113,4 +113,20 @@ class BlockRulesTest {
         assertEquals("未开启", AutoDeletePolicy().summary())
         assertEquals("7 天后删除 · 验证码 · 通知类", AutoDeletePolicy(byDays = 7, deleteOtp = true, deleteNotifications = true).summary())
     }
+
+    @Test
+    fun blankInputsAreIgnoredAndEmptyAddressIsNeverService() {
+        assertFalse(BlockRules().isServiceAddress("   "))
+        val empty = BlockRules()
+        assertEquals(empty, empty.withNumber("   "))
+        assertEquals(empty, empty.withoutNumber("13800138000"))
+        assertEquals(empty, empty.allow("   "))
+        assertEquals(empty, empty.withKeyword("   "))
+        val blankKeyword = BlockRules(keywords = setOf("  ", "发票"))
+        assertEquals(
+            BlockReason.KEYWORD,
+            blankKeyword.match("13800138000", "需要发票", null, MessageCategory.MESSAGE),
+        )
+        assertNull(blankKeyword.match("13800138000", "今晚见", null, MessageCategory.MESSAGE))
+    }
 }
