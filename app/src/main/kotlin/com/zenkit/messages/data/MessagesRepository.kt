@@ -1,7 +1,9 @@
 package com.zenkit.messages.data
 
+import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
+import com.zenkit.messages.domain.model.SimOption
 import com.zenkit.messages.domain.model.SmsMessage
 
 /** 短信读写失败（无权限、非默认应用、号码或内容无效），[message] 为可直接展示的中文提示。 */
@@ -22,11 +24,23 @@ interface MessagesRepository {
     /** 读取某个会话或某个号码的短信，按时间升序；需要 READ_SMS。 */
     fun loadMessages(threadId: Long?, address: String): List<SmsMessage>
 
-    /** 全文搜索短信内容，按时间倒序，最多返回 [limit] 条；需要 READ_SMS。 */
-    fun searchMessages(query: String, limit: Int = 50): List<MessageSearchHit>
+    /**
+     * 全文搜索短信：匹配正文、号码片段以及联系人姓名对应的号码，按时间倒序。
+     * 最多返回 [limit] 条，跳过前 [offset] 条用于分页；需要 READ_SMS。
+     */
+    fun searchMessages(query: String, limit: Int = 50, offset: Int = 0): List<MessageSearchHit>
 
-    /** 发送短信；需要 SEND_SMS。 */
-    fun sendSms(address: String, body: String): SmsSendOutcome
+    /**
+     * 发送短信；需要 SEND_SMS。
+     * [clientToken] 非空时为每条分条附带发送结果回执（广播携带 token）。
+     * [subscriptionId] 非空时使用指定 SIM 卡发送，否则使用系统默认。
+     */
+    fun sendSms(
+        address: String,
+        body: String,
+        clientToken: String? = null,
+        subscriptionId: Int? = null,
+    ): SmsSendOutcome
 
     /** 删除整个会话；非默认短信应用会被系统拒绝并抛出 [MessageWriteException]。 */
     fun deleteConversation(threadId: Long?, address: String)
@@ -42,4 +56,10 @@ interface MessagesRepository {
 
     /** 按号码解析联系人名称；无 READ_CONTACTS 权限或查不到时返回 null。 */
     fun resolveContactName(address: String): String?
+
+    /** 读取通讯录联系人姓名与号码（按姓名排序，最多 1000 条）；无权限时返回空列表。 */
+    fun loadContacts(): List<ContactItem>
+
+    /** 枚举当前可用的 SIM 卡；单卡、无权限或获取失败时返回空列表。 */
+    fun loadSimOptions(): List<SimOption>
 }

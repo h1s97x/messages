@@ -41,3 +41,17 @@ data class MessageSearchHit(
     val message: SmsMessage,
     val contactName: String? = null,
 )
+
+/** 通讯录中的联系人条目：用于新建短信时选择联系人与号码联想。 */
+data class ContactItem(
+    val name: String,
+    val number: String,
+)
+
+/** 可用的 SIM 卡（多卡设备上供发送时选择）。 */
+data class SimOption(
+    val subscriptionId: Int,
+    val slotIndex: Int,
+    val label: String,
+    val isDefault: Boolean = false,
+)

@@ -42,4 +42,34 @@ object SearchQuery {
             .replace("_", "\\_")
         return "%$escaped%"
     }
+
+    /** 构造正文搜索的 WHERE 子句与参数：匹配正文、号码片段，以及联系人姓名查出的号码。 */
+    fun messageFilter(query: String, contactNumbers: List<String>, excludeType: Int): SqlSelection {
+        val pattern = likePattern(query)
+        val clauses = ArrayList<String>()
+        val args = ArrayList<String>()
+        clauses += "${TelephonySms.BODY} LIKE ? ESCAPE '\\'"
+        args += pattern
+        clauses += "${TelephonySms.ADDRESS} LIKE ? ESCAPE '\\'"
+        args += pattern
+        val numbers = contactNumbers.distinct()
+        if (numbers.isNotEmpty()) {
+            val placeholders = numbers.joinToString(",") { "?" }
+            clauses += "${TelephonySms.ADDRESS} IN ($placeholders)"
+            args += numbers
+        }
+        return SqlSelection(
+            selection = "(${clauses.joinToString(" OR ")}) AND ${TelephonySms.TYPE}!=?",
+            args = (args + excludeType.toString()).toTypedArray(),
+        )
+    }
+}
+
+data class SqlSelection(val selection: String, val args: Array<String>)
+
+/** SQL 列名常量，避免领域层依赖 Android 的 Telephony 类。 */
+private object TelephonySms {
+    const val BODY = "body"
+    const val ADDRESS = "address"
+    const val TYPE = "type"
 }

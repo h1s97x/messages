@@ -1,22 +1,29 @@
 package com.zenkit.messages.data
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import com.zenkit.messages.domain.format.PhoneNumber
+import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
+import com.zenkit.messages.domain.model.SimOption
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.search.SearchQuery
 import com.zenkit.messages.domain.sms.SmsRules
 import com.zenkit.messages.domain.sms.SmsSegments
+import com.zenkit.messages.receiver.SmsSendIntents
+import com.zenkit.messages.receiver.SmsSentReceiver
 
 /**
  * 基于系统短信库（`content://sms`）的短信读写实现。
@@ -66,20 +73,31 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
         return rows.map(SmsAssembler::assemble)
     }
 
-    override fun searchMessages(query: String, limit: Int): List<MessageSearchHit> {
+    override fun searchMessages(query: String, limit: Int, offset: Int): List<MessageSearchHit> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
         val max = limit.coerceIn(1, 200)
+        val skip = offset.coerceIn(0, 400)
         val rows = ArrayList<RawSmsRow>()
-        val pattern = SearchQuery.likePattern(trimmed)
+        val filter = SearchQuery.messageFilter(
+            query = trimmed,
+            contactNumbers = findContactNumbers(trimmed),
+            excludeType = SmsAssembler.TYPE_DRAFT,
+        )
+        var skipped = 0
         resolver.query(
             Telephony.Sms.CONTENT_URI,
             PROJECTION,
-            "${Telephony.Sms.BODY} LIKE ? ESCAPE '\\' AND ${Telephony.Sms.TYPE}!=?",
-            arrayOf(pattern, SmsAssembler.TYPE_DRAFT.toString()),
+            filter.selection,
+            filter.args,
             "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC",
         )?.use { c ->
-            while (rows.size < max && c.moveToNext()) {
+            while (c.moveToNext()) {
+                if (skipped < skip) {
+                    skipped++
+                    continue
+                }
+                if (rows.size >= max) break
                 rows += readRow(c)
             }
         }
@@ -93,19 +111,54 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
         }
     }
 
-    override fun sendSms(address: String, body: String): SmsSendOutcome {
+    /** 按联系人姓名查出号码及其查询写法变体（去重、最多 20 个号码）。 */
+    private fun findContactNumbers(query: String): List<String> {
+        if (!hasContactsPermission()) return emptyList()
+        val numbers = LinkedHashSet<String>()
+        runCatching {
+            val pattern = SearchQuery.likePattern(query)
+            resolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                "${ContactsContract.Contacts.DISPLAY_NAME} LIKE ? ESCAPE '\\'",
+                arrayOf(pattern),
+                "${ContactsContract.Contacts.DISPLAY_NAME} COLLATE NOCASE ASC",
+            )?.use { c ->
+                var count = 0
+                while (c.moveToNext() && count < 20) {
+                    val raw = c.getString(0)?.trim().orEmpty()
+                    if (raw.isEmpty()) continue
+                    count++
+                    numbers += PhoneNumber.lookupVariants(raw).ifEmpty { listOf(raw) }
+                }
+            }
+        }
+        return numbers.toList()
+    }
+
+    override fun sendSms(
+        address: String,
+        body: String,
+        clientToken: String?,
+        subscriptionId: Int?,
+    ): SmsSendOutcome {
         val recipient = address.trim()
         val message = body.trim()
         SmsRules.recipientError(recipient)?.let { throw MessageWriteException(it) }
         SmsRules.bodyError(message)?.let { throw MessageWriteException(it) }
         val info = SmsSegments.analyze(message)
-        val manager = smsManager()
+        val manager = smsManager(subscriptionId)
         try {
             val parts = manager.divideMessage(message)
-            if (parts.size <= 1) {
-                manager.sendTextMessage(recipient, null, message, null, null)
+            val sentIntents = if (clientToken != null) {
+                ArrayList(parts.indices.map { index -> sentPendingIntent(clientToken, index, parts.size) })
             } else {
-                manager.sendMultipartTextMessage(recipient, null, parts, null, null)
+                null
+            }
+            if (parts.size <= 1) {
+                manager.sendTextMessage(recipient, null, message, sentIntents?.firstOrNull(), null)
+            } else {
+                manager.sendMultipartTextMessage(recipient, null, parts, sentIntents, null)
             }
         } catch (e: SecurityException) {
             throw MessageWriteException("没有发送短信的权限，请在系统设置中允许后重试", e)
@@ -117,6 +170,18 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
         val persisted = persistSent(recipient, message)
         val threadId = if (persisted) findThreadId(recipient) else null
         return SmsSendOutcome(parts = info.parts.coerceAtLeast(1), persisted = persisted, threadId = threadId)
+    }
+
+    private fun sentPendingIntent(token: String, partIndex: Int, totalParts: Int): PendingIntent {
+        val intent = Intent(appContext, SmsSentReceiver::class.java)
+            .setAction(SmsSendIntents.ACTION)
+            .putExtra(SmsSendIntents.EXTRA_TOKEN, token)
+            .putExtra(SmsSendIntents.EXTRA_PART, partIndex)
+            .putExtra(SmsSendIntents.EXTRA_PARTS, totalParts)
+        val requestCode = (token.hashCode() * 31 + partIndex) and 0x7fffffff
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getBroadcast(appContext, requestCode, intent, flags)
+            ?: throw MessageWriteException("无法创建发送结果回执")
     }
 
     override fun deleteConversation(threadId: Long?, address: String) {
@@ -248,10 +313,65 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
         return name
     }
 
+    override fun loadContacts(): List<ContactItem> {
+        if (!hasContactsPermission()) return emptyList()
+        val result = ArrayList<ContactItem>()
+        val seen = HashSet<String>()
+        runCatching {
+            resolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(ContactsContract.Contacts.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+                null,
+                null,
+                "${ContactsContract.Contacts.DISPLAY_NAME} COLLATE NOCASE ASC",
+            )?.use { c ->
+                while (c.moveToNext() && result.size < 1000) {
+                    val name = c.getString(0)?.trim().orEmpty()
+                    val number = c.getString(1)?.trim().orEmpty()
+                    if (number.isEmpty()) continue
+                    val displayName = name.ifEmpty { number }
+                    if (seen.add("$displayName|$number")) {
+                        result += ContactItem(name = displayName, number = number)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    override fun loadSimOptions(): List<SimOption> {
+        val manager = appContext.getSystemService(SubscriptionManager::class.java) ?: return emptyList()
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val defaultId = SubscriptionManager.getDefaultSmsSubscriptionId()
+            val infos = manager.activeSubscriptionInfoList ?: return@runCatching emptyList()
+            infos.sortedBy { it.simSlotIndex }.map { info ->
+                val display = info.displayName?.toString()?.trim().orEmpty()
+                val carrier = info.carrierName?.toString()?.trim().orEmpty()
+                val slot = info.simSlotIndex.coerceAtLeast(0)
+                SimOption(
+                    subscriptionId = info.subscriptionId,
+                    slotIndex = slot,
+                    label = display.ifEmpty { carrier }.ifEmpty { "SIM ${slot + 1}" },
+                    isDefault = info.subscriptionId == defaultId,
+                )
+            }
+        }.getOrElse { emptyList() }
+    }
+
     private fun hasContactsPermission(): Boolean =
         appContext.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
-    private fun smsManager(): SmsManager {
+    private fun smsManager(subscriptionId: Int?): SmsManager {
+        if (subscriptionId != null) {
+            val scoped = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                appContext.getSystemService(SmsManager::class.java)?.createForSubscriptionId(subscriptionId)
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            }
+            if (scoped != null) return scoped
+        }
         val manager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             appContext.getSystemService(SmsManager::class.java)
         } else {
