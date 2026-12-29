@@ -29,6 +29,8 @@ data class ChatUiState(
     val isNew: Boolean = false,
     val loading: Boolean = false,
     val messages: List<SmsMessage> = emptyList(),
+    /** 从搜索结果进入时定位并高亮的目标短信 id。 */
+    val focusMessageId: Long? = null,
     val draft: String = "",
     val sending: Boolean = false,
     val error: String? = null,

@@ -194,7 +194,7 @@ class MessagesViewModel(
 
     // ---------- 对话页 ----------
 
-    fun openConversation(conversation: ConversationSummary) {
+    fun openConversation(conversation: ConversationSummary, focusMessageId: Long? = null) {
         val key = SentOverlay.addressKey(conversation.address)
         readCleared += key
         searchJob?.cancel()
@@ -213,6 +213,7 @@ class MessagesViewModel(
                     contactName = conversation.contactName,
                     isNew = false,
                     loading = true,
+                    focusMessageId = focusMessageId,
                 ),
             )
         }
@@ -233,6 +234,7 @@ class MessagesViewModel(
                 snippet = ConversationDisplay.snippet(message.body),
                 date = message.date,
             ),
+            focusMessageId = message.id,
         )
     }
 

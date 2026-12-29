@@ -81,6 +81,7 @@ import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.sms.SmsSegments
 import com.zenkit.messages.domain.time.MessageTime
+import com.zenkit.messages.ui.ChatScrollTarget
 import com.zenkit.messages.ui.ChatUiState
 import com.zenkit.messages.ui.MessagesViewModel
 import com.zenkit.messages.ui.components.MessagesIcon
@@ -110,10 +111,18 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
         ConversationDisplay.subtitle(chat.address, chat.contactName) ?: "短信"
     }
 
-    LaunchedEffect(chat.messages.size, chat.threadId) {
-        if (chat.messages.isNotEmpty()) {
-            listState.animateScrollToItem(chat.messages.lastIndex)
+    // 从搜索结果进入时先定位到目标短信，其余场景滚动到最新一条
+    var focusHandled by remember(chat.threadId, chat.focusMessageId) { mutableStateOf(false) }
+    LaunchedEffect(chat.messages.size, chat.threadId, chat.focusMessageId) {
+        if (chat.messages.isEmpty()) return@LaunchedEffect
+        val focusId = chat.focusMessageId
+        val focusIndex = ChatScrollTarget.indexOf(chat.messages, focusId)
+        if (focusId != null && focusIndex != null && !focusHandled) {
+            focusHandled = true
+            listState.scrollToItem(ChatScrollTarget.scrollIndex(chat.messages, focusId))
+            return@LaunchedEffect
         }
+        listState.animateScrollToItem(chat.messages.lastIndex)
     }
 
     // 会话内只播放一次入场动效的已出现短信 id
@@ -242,6 +251,7 @@ fun ChatScreen(chat: ChatUiState, viewModel: MessagesViewModel) {
                                     timeLabel = MessageTime.clock(message.date, zone),
                                     animateIn = animatedIds.add(message.id),
                                     appearDelay = minOf(index, 8) * 26,
+                                    highlight = chat.focusMessageId != null && message.id == chat.focusMessageId,
                                     onLongClick = { viewModel.onMessageLongPress(message) },
                                 )
                             }
@@ -467,6 +477,7 @@ private fun MessageBubble(
     timeLabel: String,
     animateIn: Boolean,
     appearDelay: Int,
+    highlight: Boolean,
     onLongClick: () -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
@@ -490,6 +501,15 @@ private fun MessageBubble(
             appear.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
         }
     }
+    // 搜索命中定位后的高亮描边：停留片刻后淡出
+    val highlightAnim = remember(message.id) { Animatable(if (highlight) 1f else 0f) }
+    LaunchedEffect(message.id) {
+        if (highlight) {
+            delay(1300)
+            highlightAnim.animateTo(0f, tween(durationMillis = 1100, easing = FastOutSlowInEasing))
+        }
+    }
+    val hl = highlightAnim.value
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -497,6 +517,8 @@ private fun MessageBubble(
             .graphicsLayer {
                 alpha = appear.value
                 translationY = (1f - appear.value) * 10.dp.toPx()
+                scaleX = 1f + 0.025f * hl
+                scaleY = 1f + 0.025f * hl
             },
         horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
     ) {
@@ -508,6 +530,18 @@ private fun MessageBubble(
                 modifier = Modifier
                     .clip(bubbleShape(outgoing))
                     .background(bubbleColor)
+                    .then(
+                        if (hl > 0.01f) {
+                            Modifier.border(
+                                width = 2.dp,
+                                color = (if (outgoing) palette.onAccent else palette.accent)
+                                    .copy(alpha = 0.85f * hl),
+                                shape = bubbleShape(outgoing),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
                     .pointerInput(message.id) {
                         detectTapGestures(
                             onLongPress = {
