@@ -83,6 +83,7 @@ object SmsAssembler {
                 unreadCount = group.count { it.type == TYPE_INBOX && !it.read },
                 messageCount = group.size,
                 lastDirection = direction(latest.type),
+                latestMessageId = latest.id,
             )
         }
     }

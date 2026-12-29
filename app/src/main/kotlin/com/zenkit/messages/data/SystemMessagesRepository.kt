@@ -9,15 +9,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import com.zenkit.messages.domain.format.PhoneNumber
+import com.zenkit.messages.domain.model.CallLogItem
+import com.zenkit.messages.domain.model.ContactGroupItem
 import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SimOption
+import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.search.SearchQuery
 import com.zenkit.messages.domain.sms.SmsRules
@@ -315,29 +319,185 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
 
     override fun loadContacts(): List<ContactItem> {
         if (!hasContactsPermission()) return emptyList()
+        val withSortKey = runCatching { queryContacts(includeSortKey = true) }.getOrNull()
+        if (withSortKey != null) return withSortKey
+        return runCatching { queryContacts(includeSortKey = false) }.getOrDefault(emptyList())
+    }
+
+    private fun queryContacts(includeSortKey: Boolean): List<ContactItem> {
         val result = ArrayList<ContactItem>()
         val seen = HashSet<String>()
-        runCatching {
-            resolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.Contacts.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
-                null,
-                null,
-                "${ContactsContract.Contacts.DISPLAY_NAME} COLLATE NOCASE ASC",
-            )?.use { c ->
-                while (c.moveToNext() && result.size < 1000) {
-                    val name = c.getString(0)?.trim().orEmpty()
-                    val number = c.getString(1)?.trim().orEmpty()
-                    if (number.isEmpty()) continue
-                    val displayName = name.ifEmpty { number }
-                    if (seen.add("$displayName|$number")) {
-                        result += ContactItem(name = displayName, number = number)
-                    }
+        val projection = if (includeSortKey) {
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                ContactsContract.Contacts.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.Contacts.SORT_KEY_PRIMARY,
+            )
+        } else {
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                ContactsContract.Contacts.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+            )
+        }
+        resolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            null,
+            null,
+            "${ContactsContract.Contacts.DISPLAY_NAME} COLLATE NOCASE ASC",
+        )?.use { c ->
+            while (c.moveToNext() && result.size < 2000) {
+                val contactId = if (c.isNull(0)) 0L else c.getLong(0)
+                val name = c.getString(1)?.trim().orEmpty()
+                val number = c.getString(2)?.trim().orEmpty()
+                if (number.isEmpty()) continue
+                val displayName = name.ifEmpty { number }
+                if (seen.add("$displayName|$number")) {
+                    val sortKey = if (includeSortKey && !c.isNull(3)) c.getString(3).orEmpty() else ""
+                    result += ContactItem(
+                        name = displayName,
+                        number = number,
+                        sortKey = sortKey,
+                        contactId = contactId,
+                    )
                 }
             }
         }
         return result
     }
+
+    override fun loadCallLog(limit: Int): List<CallLogItem> {
+        if (!hasCallLogPermission()) return emptyList()
+        val max = limit.coerceIn(1, 500)
+        val result = ArrayList<CallLogItem>()
+        runCatching {
+            resolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(
+                    CallLog.Calls.NUMBER,
+                    CallLog.Calls.CACHED_NAME,
+                    CallLog.Calls.DATE,
+                ),
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC",
+            )?.use { c ->
+                while (c.moveToNext() && result.size < max) {
+                    val number = c.getString(0)?.trim().orEmpty()
+                    if (number.isEmpty()) continue
+                    val name = c.getString(1)?.trim()?.takeIf { it.isNotEmpty() }
+                    val date = if (c.isNull(2)) 0L else c.getLong(2)
+                    result += CallLogItem(number = number, name = name, date = date)
+                }
+            }
+        }
+        return result
+    }
+
+    override fun loadContactGroups(): List<ContactGroupItem> {
+        if (!hasContactsPermission()) return emptyList()
+        val result = ArrayList<ContactGroupItem>()
+        runCatching {
+            val groupTitles = LinkedHashMap<Long, String>()
+            resolver.query(
+                ContactsContract.Groups.CONTENT_URI,
+                arrayOf(ContactsContract.Groups._ID, ContactsContract.Groups.TITLE),
+                "${ContactsContract.Groups.DELETED}=0",
+                null,
+                "${ContactsContract.Groups.TITLE} COLLATE NOCASE ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val title = c.getString(1)?.trim().orEmpty()
+                    if (title.isNotEmpty()) groupTitles[id] = title
+                }
+            }
+            if (groupTitles.isEmpty()) return@runCatching
+            val contactGroups = HashMap<Long, MutableList<Long>>()
+            resolver.query(
+                ContactsContract.Data.CONTENT_URI,
+                arrayOf(ContactsContract.Data.CONTACT_ID, ContactsContract.Data.DATA1),
+                "${ContactsContract.Data.MIMETYPE}=?",
+                arrayOf(ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE),
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val contactId = c.getLong(0)
+                    val groupId = c.getString(1)?.toLongOrNull() ?: continue
+                    if (groupId !in groupTitles) continue
+                    contactGroups.getOrPut(contactId) { ArrayList() } += groupId
+                }
+            }
+            if (contactGroups.isEmpty()) return@runCatching
+            val groupNumbers = HashMap<Long, LinkedHashSet<String>>()
+            resolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val contactId = c.getLong(0)
+                    val groups = contactGroups[contactId] ?: continue
+                    val number = c.getString(1)?.trim().orEmpty()
+                    if (number.isEmpty()) continue
+                    for (groupId in groups) {
+                        groupNumbers.getOrPut(groupId) { LinkedHashSet() } += number
+                    }
+                }
+            }
+            groupTitles.forEach { (id, title) ->
+                val numbers = groupNumbers[id]?.toList().orEmpty()
+                if (numbers.isNotEmpty()) result += ContactGroupItem(id = id, title = title, numbers = numbers)
+            }
+        }
+        return result
+    }
+
+    override fun restoreMessage(
+        address: String,
+        body: String,
+        date: Long,
+        direction: SmsDirection,
+        read: Boolean,
+    ): Long {
+        val type = when (direction) {
+            SmsDirection.INBOX -> Telephony.Sms.MESSAGE_TYPE_INBOX
+            SmsDirection.SENT, SmsDirection.OUTBOX, SmsDirection.QUEUED -> Telephony.Sms.MESSAGE_TYPE_SENT
+            SmsDirection.FAILED -> Telephony.Sms.MESSAGE_TYPE_FAILED
+            else -> Telephony.Sms.MESSAGE_TYPE_INBOX
+        }
+        val values = ContentValues().apply {
+            put(Telephony.Sms.ADDRESS, address)
+            put(Telephony.Sms.BODY, body)
+            put(Telephony.Sms.DATE, date)
+            put(Telephony.Sms.DATE_SENT, date)
+            put(Telephony.Sms.TYPE, type)
+            put(Telephony.Sms.READ, if (read) 1 else 0)
+            put(Telephony.Sms.SEEN, if (read) 1 else 0)
+        }
+        return try {
+            val uri = resolver.insert(Telephony.Sms.CONTENT_URI, values)
+                ?: throw MessageWriteException("恢复失败，请稍后重试")
+            uri.lastPathSegment?.toLongOrNull()
+                ?: throw MessageWriteException("恢复失败，请稍后重试")
+        } catch (e: SecurityException) {
+            throw MessageWriteException("恢复失败：需要将本应用设为默认短信应用", e)
+        } catch (e: MessageWriteException) {
+            throw e
+        } catch (e: Exception) {
+            throw MessageWriteException("恢复失败：需要将本应用设为默认短信应用", e)
+        }
+    }
+
+    private fun hasCallLogPermission(): Boolean =
+        appContext.checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
 
     override fun loadSimOptions(): List<SimOption> {
         val manager = appContext.getSystemService(SubscriptionManager::class.java) ?: return emptyList()

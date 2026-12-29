@@ -131,6 +131,20 @@ class SmsAssemblerTest {
     }
 
     @Test
+    fun buildConversationsRecordsLatestMessageId() {
+        val rows = listOf(
+            row(10, address = "10086", date = 1000, threadId = 5),
+            row(11, address = "10086", date = 3000, threadId = 5),
+            row(12, address = "10086", date = 2000, threadId = 5),
+            row(13, address = "10010", date = 500, threadId = 6),
+        )
+        val conversations = SmsAssembler.buildConversations(rows)
+        assertEquals(5L, conversations[0].threadId)
+        assertEquals(11L, conversations[0].latestMessageId)
+        assertEquals(13L, conversations[1].latestMessageId)
+    }
+
+    @Test
     fun buildConversationsHandlesEmptyInput() {
         assertTrue(SmsAssembler.buildConversations(emptyList()).isEmpty())
         assertTrue(SmsAssembler.buildConversations(listOf(row(1, type = SmsAssembler.TYPE_DRAFT))).isEmpty())

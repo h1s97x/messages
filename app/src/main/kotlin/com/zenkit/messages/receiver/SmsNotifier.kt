@@ -11,6 +11,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.zenkit.messages.MainActivity
 import com.zenkit.messages.R
+import com.zenkit.messages.data.LocalRulesStore
+import com.zenkit.messages.domain.classify.MessageCategory
+import com.zenkit.messages.domain.classify.MessageClassifier
 import com.zenkit.messages.domain.format.ConversationDisplay
 
 /** 新短信通知：Android 8+ 通知渠道 + 点击打开应用；未授予通知权限时静默跳过。 */
@@ -43,6 +46,11 @@ object SmsNotifier {
 
     fun notifyIncoming(context: Context, address: String, body: String, timestamp: Long) {
         if (!canNotify(context)) return
+        val settings = LocalRulesStore(context).load()
+        if (!settings.notificationsEnabled) return
+        val category = MessageClassifier.classify(address, body, null)
+        // 广播里拿不到通讯录姓名，只按号码黑名单 / 关键字 / 服务号判断，避免「陌生号码」误伤联系人。
+        if (settings.blockRules.match(address, body, null, category, checkUnknown = false) != null) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         ensureChannel(context)
         val title = ConversationDisplay.title(address, null)

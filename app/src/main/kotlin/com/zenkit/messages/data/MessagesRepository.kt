@@ -1,9 +1,12 @@
 package com.zenkit.messages.data
 
+import com.zenkit.messages.domain.model.CallLogItem
+import com.zenkit.messages.domain.model.ContactGroupItem
 import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SimOption
+import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
 
 /** 短信读写失败（无权限、非默认应用、号码或内容无效），[message] 为可直接展示的中文提示。 */
@@ -62,4 +65,19 @@ interface MessagesRepository {
 
     /** 枚举当前可用的 SIM 卡；单卡、无权限或获取失败时返回空列表。 */
     fun loadSimOptions(): List<SimOption>
+
+    /** 读取最近通话记录（按时间倒序，最多 [limit] 条）；无 READ_CALL_LOG 权限时返回空列表。 */
+    fun loadCallLog(limit: Int = 200): List<CallLogItem>
+
+    /** 读取联系人群组及成员号码；无 READ_CONTACTS 权限时返回空列表。 */
+    fun loadContactGroups(): List<ContactGroupItem>
+
+    /** 从最近删除恢复一条短信：写回系统短信库并返回新 id；非默认应用会抛出 [MessageWriteException]。 */
+    fun restoreMessage(
+        address: String,
+        body: String,
+        date: Long,
+        direction: SmsDirection,
+        read: Boolean,
+    ): Long
 }

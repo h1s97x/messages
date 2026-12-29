@@ -18,6 +18,7 @@ object MessagesPermissions {
     const val SEND_SMS = Manifest.permission.SEND_SMS
     const val RECEIVE_SMS = Manifest.permission.RECEIVE_SMS
     const val READ_CONTACTS = Manifest.permission.READ_CONTACTS
+    const val READ_CALL_LOG = Manifest.permission.READ_CALL_LOG
     const val READ_PHONE_STATE = Manifest.permission.READ_PHONE_STATE
     const val POST_NOTIFICATIONS = Manifest.permission.POST_NOTIFICATIONS
 
@@ -28,9 +29,10 @@ object MessagesPermissions {
 
     /** 当前设备上可申请的可选权限（随系统版本与硬件裁剪）。 */
     fun optional(context: Context): Array<String> {
-        val list = ArrayList<String>(4)
+        val list = ArrayList<String>(5)
         list += RECEIVE_SMS
         list += READ_CONTACTS
+        list += READ_CALL_LOG
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) list += POST_NOTIFICATIONS
         val pm = context.packageManager
         if (pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) list += READ_PHONE_STATE
@@ -43,6 +45,8 @@ object MessagesPermissions {
     fun hasCore(context: Context): Boolean = granted(context, READ_SMS) && granted(context, SEND_SMS)
 
     fun hasContacts(context: Context): Boolean = granted(context, READ_CONTACTS)
+
+    fun hasCallLog(context: Context): Boolean = granted(context, READ_CALL_LOG)
 
     fun hasNotifications(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted(context, POST_NOTIFICATIONS)
