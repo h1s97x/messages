@@ -12,7 +12,6 @@ import android.os.Build
 import com.zenkit.messages.MainActivity
 import com.zenkit.messages.R
 import com.zenkit.messages.data.LocalRulesStore
-import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.classify.MessageClassifier
 import com.zenkit.messages.domain.format.ConversationDisplay
 

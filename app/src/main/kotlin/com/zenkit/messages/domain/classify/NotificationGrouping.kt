@@ -1,7 +1,7 @@
 package com.zenkit.messages.domain.classify
 
-import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.format.PhoneNumber
+import com.zenkit.messages.domain.model.ConversationSummary
 
 /** 通知页按发送方聚合后的条目。 */
 data class NotificationGroup(

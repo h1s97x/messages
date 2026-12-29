@@ -25,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +43,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -79,12 +79,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zenkit.messages.domain.chat.QuickReplies
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.SimOption
 import com.zenkit.messages.domain.model.SmsMessage
-import com.zenkit.messages.domain.chat.QuickReplies
 import com.zenkit.messages.domain.sms.SmsRules
 import com.zenkit.messages.domain.sms.SmsSegments
 import com.zenkit.messages.domain.time.MessageTime
@@ -97,8 +97,8 @@ import com.zenkit.messages.ui.components.pressScale
 import com.zenkit.messages.ui.components.rememberMessagesHaptics
 import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
-import java.time.ZoneId
 import kotlinx.coroutines.delay
+import java.time.ZoneId
 
 @Composable
 fun ChatScreen(

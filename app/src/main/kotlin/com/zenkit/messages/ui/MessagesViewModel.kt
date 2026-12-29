@@ -26,18 +26,17 @@ import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.rules.AutoDeletePolicy
-import com.zenkit.messages.domain.settings.MessagesSettings
-import com.zenkit.messages.domain.trash.DeletedSms
-import com.zenkit.messages.domain.trash.RecentlyDeletedCodec
-import com.zenkit.messages.domain.trash.RecentlyDeletedRules
 import com.zenkit.messages.domain.search.ConversationSearch
+import com.zenkit.messages.domain.settings.MessagesSettings
 import com.zenkit.messages.domain.sms.SendToRequest
 import com.zenkit.messages.domain.sms.SmsRules
 import com.zenkit.messages.domain.sms.VerificationCode
+import com.zenkit.messages.domain.trash.DeletedSms
+import com.zenkit.messages.domain.trash.RecentlyDeletedCodec
+import com.zenkit.messages.domain.trash.RecentlyDeletedRules
 import com.zenkit.messages.permissions.MessagesPermissions
 import com.zenkit.messages.receiver.SmsRefreshBus
 import com.zenkit.messages.receiver.SmsSendResultBus
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,6 +50,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 class MessagesViewModel(
     private val repository: MessagesRepository,

@@ -44,8 +44,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zenkit.messages.domain.contacts.ContactGrouping
 import com.zenkit.messages.domain.contacts.ContactGroupSection
+import com.zenkit.messages.domain.contacts.ContactGrouping
 import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.permissions.MessagesPermissions

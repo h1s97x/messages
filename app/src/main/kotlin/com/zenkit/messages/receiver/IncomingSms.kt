@@ -1,6 +1,5 @@
 package com.zenkit.messages.receiver
 
-import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 

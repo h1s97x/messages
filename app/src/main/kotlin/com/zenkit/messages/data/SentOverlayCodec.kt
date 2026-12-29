@@ -74,11 +74,26 @@ object SentOverlayCodec {
             val ch = text[i]
             if (ch == '\\' && i + 1 < text.length) {
                 when (text[i + 1]) {
-                    '\\' -> { append('\\'); i += 2 }
-                    'n' -> { append('\n'); i += 2 }
-                    'r' -> { append('\r'); i += 2 }
-                    't' -> { append('\t'); i += 2 }
-                    else -> { append(ch); i++ }
+                    '\\' -> {
+                        append('\\')
+                        i += 2
+                    }
+                    'n' -> {
+                        append('\n')
+                        i += 2
+                    }
+                    'r' -> {
+                        append('\r')
+                        i += 2
+                    }
+                    't' -> {
+                        append('\t')
+                        i += 2
+                    }
+                    else -> {
+                        append(ch)
+                        i++
+                    }
                 }
             } else {
                 append(ch)

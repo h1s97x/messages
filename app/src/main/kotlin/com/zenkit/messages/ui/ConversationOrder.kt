@@ -1,7 +1,7 @@
 package com.zenkit.messages.ui
 
-import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.format.PhoneNumber
+import com.zenkit.messages.domain.model.ConversationSummary
 
 /** 会话排序：置顶会话按原顺序排在前面，其余保持原顺序（默认按时间倒序）。 */
 object ConversationOrder {

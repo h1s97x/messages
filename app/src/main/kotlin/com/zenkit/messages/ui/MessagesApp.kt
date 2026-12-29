@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -64,7 +63,6 @@ import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.sms.VerificationCode
 import com.zenkit.messages.permissions.MessagesPermissions
-import kotlinx.coroutines.launch
 import com.zenkit.messages.ui.components.MessagesIcon
 import com.zenkit.messages.ui.components.MessagesIconKind
 import com.zenkit.messages.ui.components.pressScale
@@ -80,6 +78,7 @@ import com.zenkit.messages.ui.screen.TrashScreen
 import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class AppRoute(val depth: Int) {
     LIST(0),
@@ -201,17 +200,25 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                         val transform = when {
                             // 进入更深一层页面：新页自右侧推入
                             enteringDeeper -> {
-                                (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
-                                    fadeIn(tween(160))) togetherWith
-                                    (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
-                                        fadeOut(tween(300)))
+                                (
+                                    slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
+                                        fadeIn(tween(160))
+                                    ) togetherWith
+                                    (
+                                        slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
+                                            fadeOut(tween(300))
+                                        )
                             }
                             // 返回上一层：旧页向右滑出
                             leavingDeeper -> {
-                                (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
-                                    fadeIn(tween(300))) togetherWith
-                                    (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
-                                        fadeOut(tween(220)))
+                                (
+                                    slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
+                                        fadeIn(tween(300))
+                                    ) togetherWith
+                                    (
+                                        slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
+                                            fadeOut(tween(220))
+                                        )
                             }
                             else -> fadeIn(tween(200)) togetherWith fadeOut(tween(160))
                         }

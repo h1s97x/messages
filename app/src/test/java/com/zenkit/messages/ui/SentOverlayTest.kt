@@ -1,7 +1,6 @@
 package com.zenkit.messages.ui
 
 import com.zenkit.messages.domain.model.ConversationSummary
-import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
 import kotlin.test.Test

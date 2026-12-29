@@ -109,9 +109,9 @@ import com.zenkit.messages.ui.components.pressScale
 import com.zenkit.messages.ui.components.rememberMessagesHaptics
 import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
-import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.ZoneId
 
 private enum class ListHeaderMode { TITLE, SEARCH }
 
