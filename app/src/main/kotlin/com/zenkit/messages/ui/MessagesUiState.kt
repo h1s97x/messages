@@ -90,6 +90,15 @@ data class MessagesUiState(
     val actionSheet: LongPressTarget? = null,
     val isDefaultSms: Boolean = false,
     val pinnedKeys: Set<String> = emptySet(),
+    /** 已归档会话的规范化号码 key。 */
+    val archivedKeys: Set<String> = emptySet(),
+    /** 当前可见（未拦截、未归档）会话之外被归档的会话。 */
+    val archivedConversations: List<ConversationSummary> = emptyList(),
+    /** 是否正在查看归档会话列表。 */
+    val viewingArchived: Boolean = false,
+    /** 会话列表多选模式。 */
+    val selectionMode: Boolean = false,
+    val selectedConversationKeys: Set<String> = emptySet(),
     val recentRecipients: List<ConversationSummary> = emptyList(),
     val simOptions: List<SimOption> = emptyList(),
     val selectedSimId: Int? = null,
@@ -126,7 +135,7 @@ sealed interface LongPressTarget {
     data class MessageItem(val message: SmsMessage) : LongPressTarget
 }
 
-enum class ConfirmAction { DELETE_CONVERSATION, DELETE_MESSAGE, DISCARD_CHAT, CLEAR_TRASH }
+enum class ConfirmAction { DELETE_CONVERSATION, DELETE_CONVERSATIONS, DELETE_MESSAGE, DISCARD_CHAT, CLEAR_TRASH }
 
 data class ConfirmDialogState(
     val action: ConfirmAction,

@@ -35,6 +35,8 @@ enum class MessagesIconKind {
     Users,
     ChevronRight,
     Clock,
+    Archive,
+    Select,
 }
 
 /** 与 ZenKit 其他应用一致的线性图标，全部用 Canvas 绘制，不依赖图标库。 */
@@ -281,6 +283,24 @@ fun MessagesIcon(
                 drawCircle(tint, radius = 8f * scale, center = pt(12f, 12f), style = lineStyle)
                 drawLine(tint, pt(12f, 12f), pt(12f, 7.2f), stroke, StrokeCap.Round)
                 drawLine(tint, pt(12f, 12f), pt(15.6f, 13.8f), stroke, StrokeCap.Round)
+            }
+
+            MessagesIconKind.Archive -> {
+                drawLine(tint, pt(4f, 7f), pt(20f, 7f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(5.5f, 7f), pt(5.5f, 19f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(18.5f, 7f), pt(18.5f, 19f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(5.5f, 19f), pt(18.5f, 19f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(9.5f, 12f), pt(14.5f, 12f), stroke, StrokeCap.Round)
+            }
+
+            MessagesIconKind.Select -> {
+                drawCircle(tint, radius = 8f * scale, center = pt(12f, 12f), style = lineStyle)
+                val path = Path().apply {
+                    moveTo(8.6f * scale, 12.2f * scale)
+                    lineTo(11.2f * scale, 14.8f * scale)
+                    lineTo(15.6f * scale, 9.6f * scale)
+                }
+                drawPath(path, color = tint, style = lineStyle)
             }
         }
     }

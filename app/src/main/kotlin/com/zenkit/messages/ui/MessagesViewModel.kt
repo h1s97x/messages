@@ -85,6 +85,7 @@ private data class BackupImportSummary(
     val settings: MessagesSettings,
     val overrides: CategoryOverrides,
     val pinnedKeys: LinkedHashSet<String>,
+    val archivedKeys: LinkedHashSet<String>,
     val scheduled: List<ScheduledMessage>,
     val restore: BackupMessageRestore,
     val expiredScheduled: Int,
@@ -99,6 +100,7 @@ class MessagesViewModel(
     private val rulesStore = LocalRulesStore(appContext)
     private val scheduledStore = ScheduledSendStore(appContext)
     private val pinnedKeys = HashSet<String>()
+    private val archivedKeys = HashSet<String>()
     private val _state = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = _state.asStateFlow()
 
@@ -139,6 +141,7 @@ class MessagesViewModel(
 
     init {
         pinnedKeys += prefs.getStringSet(KEY_PINNED, emptySet()).orEmpty()
+        archivedKeys += ConversationSelection.normalizeKeys(prefs.getStringSet(KEY_ARCHIVED, emptySet()).orEmpty())
         restoreLocalSent()
         val settings = rulesStore.load()
         val overrides = CategoryOverrides.decode(prefs.getStringSet(LocalRulesStore.KEY_CATEGORY_OVERRIDES, emptySet()))
@@ -150,6 +153,7 @@ class MessagesViewModel(
         _state.update {
             it.copy(
                 pinnedKeys = pinnedKeys.toSet(),
+                archivedKeys = archivedKeys.toSet(),
                 isDefaultSms = MessagesPermissions.isDefaultSmsApp(appContext),
                 settings = settings,
                 scheduledMessages = scheduled,
@@ -516,6 +520,7 @@ class MessagesViewModel(
         val rules = settings.blockRules
         val blocked = ArrayList<BlockedEntry>()
         val visible = ArrayList<ConversationSummary>(ordered.size)
+        val archived = ArrayList<ConversationSummary>()
         for (summary in ordered) {
             val category = categoryOverrides.categoryFor(summary.address, summary.snippet, summary.contactName, summary.latestMessageId)
             val reason = if (rules.active) {
@@ -523,10 +528,10 @@ class MessagesViewModel(
             } else {
                 null
             }
-            if (reason != null) {
-                blocked += BlockedEntry(summary, reason)
-            } else {
-                visible += summary
+            when {
+                reason != null -> blocked += BlockedEntry(summary, reason)
+                ConversationSelection.keyOf(summary.address) in archivedKeys -> archived += summary
+                else -> visible += summary
             }
         }
         val messages: List<ConversationSummary>
@@ -543,6 +548,7 @@ class MessagesViewModel(
         }
         val filtered = ConversationSearch.filter(visible, query)
         val groups = NotificationGrouping.group(notifications)
+        val allKnown = visible + archived
         return copy(
             conversations = visible,
             filteredConversations = filtered,
@@ -551,6 +557,9 @@ class MessagesViewModel(
             blockedEntries = blocked,
             recentRecipients = RecipientSuggestions.recent(visible, RECENT_RECIPIENT_LIMIT),
             pinnedKeys = pinnedKeys.toSet(),
+            archivedKeys = archivedKeys.toSet(),
+            archivedConversations = archived,
+            selectedConversationKeys = ConversationSelection.prune(selectedConversationKeys, allKnown),
         )
     }
 
@@ -615,6 +624,7 @@ class MessagesViewModel(
                     settings = rulesStore.load(),
                     overrides = overrides,
                     pinnedKeys = pinned,
+                    archivedKeys = archivedKeys.toList(),
                     scheduledMessages = scheduledStore.load(),
                     messages = messages,
                 )
@@ -659,10 +669,12 @@ class MessagesViewModel(
                     val normalized = ConversationOrder.key(key)
                     if (normalized.isNotEmpty()) newPinned += normalized
                 }
+                val newArchived = LinkedHashSet(ConversationSelection.normalizeKeys(data.archivedKeys))
                 rulesStore.save(data.settings)
                 prefs.edit()
                     .putStringSet(LocalRulesStore.KEY_CATEGORY_OVERRIDES, HashSet(data.overrides.encode()))
                     .putStringSet(KEY_PINNED, HashSet(newPinned))
+                    .putStringSet(KEY_ARCHIVED, HashSet(newArchived))
                     .apply()
                 scheduledStore.load().forEach { ScheduledSendScheduler.cancel(appContext, it.id) }
                 scheduledStore.save(upcoming)
@@ -671,6 +683,7 @@ class MessagesViewModel(
                     settings = data.settings,
                     overrides = data.overrides,
                     pinnedKeys = newPinned,
+                    archivedKeys = newArchived,
                     scheduled = upcoming,
                     restore = restore,
                     expiredScheduled = expiredScheduled,
@@ -679,11 +692,14 @@ class MessagesViewModel(
             result.onSuccess { summary ->
                 pinnedKeys.clear()
                 pinnedKeys.addAll(summary.pinnedKeys)
+                archivedKeys.clear()
+                archivedKeys.addAll(summary.archivedKeys)
                 _state.update {
                     it.copy(
                         settings = summary.settings,
                         categoryOverrides = summary.overrides,
                         pinnedKeys = pinnedKeys.toSet(),
+                        archivedKeys = archivedKeys.toSet(),
                         scheduledMessages = summary.scheduled,
                     ).withDisplayed()
                 }
@@ -1727,6 +1743,188 @@ class MessagesViewModel(
         }
     }
 
+    // ---------- 归档与多选 ----------
+
+    fun openArchive() {
+        _state.update {
+            it.copy(
+                viewingArchived = true,
+                selectionMode = false,
+                selectedConversationKeys = emptySet(),
+                actionSheet = null,
+                query = "",
+                searchHits = emptyList(),
+                searchingMessages = false,
+                searchHasMore = false,
+                loadingMoreSearch = false,
+            )
+        }
+    }
+
+    fun closeArchive() {
+        _state.update {
+            it.copy(
+                viewingArchived = false,
+                selectionMode = false,
+                selectedConversationKeys = emptySet(),
+                actionSheet = null,
+            )
+        }
+    }
+
+    private fun persistArchived(keys: Set<String>) {
+        archivedKeys.clear()
+        archivedKeys.addAll(keys)
+        prefs.edit().putStringSet(KEY_ARCHIVED, HashSet(archivedKeys)).apply()
+    }
+
+    fun isArchived(address: String): Boolean = ConversationSelection.keyOf(address) in archivedKeys
+
+    fun toggleArchive(conversation: ConversationSummary) {
+        val key = ConversationSelection.keyOf(conversation.address)
+        if (key.isEmpty()) return
+        val archiving = key !in archivedKeys
+        val updated = if (archiving) archivedKeys + key else archivedKeys - key
+        persistArchived(updated)
+        _state.update {
+            it.copy(
+                actionSheet = null,
+                selectionMode = false,
+                selectedConversationKeys = emptySet(),
+            ).withDisplayed()
+        }
+        _events.tryEmit(MessagesEvent.Message(if (archiving) "已归档会话" else "已取消归档"))
+    }
+
+    fun startSelection(conversation: ConversationSummary) {
+        val key = ConversationSelection.keyOf(conversation.address)
+        if (key.isEmpty()) return
+        _state.update {
+            it.copy(
+                actionSheet = null,
+                selectionMode = true,
+                selectedConversationKeys = setOf(key),
+                viewingArchived = key in archivedKeys,
+            )
+        }
+    }
+
+    fun toggleSelection(conversation: ConversationSummary) {
+        val key = ConversationSelection.keyOf(conversation.address)
+        if (key.isEmpty()) return
+        _state.update {
+            it.copy(selectedConversationKeys = ConversationSelection.toggle(it.selectedConversationKeys, key))
+        }
+    }
+
+    fun toggleSelectAll() {
+        val st = _state.value
+        val list = when {
+            st.viewingArchived -> st.archivedConversations
+            st.settings.splitTabs && st.listTab == ListTab.NOTIFICATIONS -> st.notificationGroups.map { it.latest }
+            st.settings.splitTabs && st.listTab == ListTab.MESSAGES -> st.messageConversations
+            else -> st.conversations
+        }
+        val keys = ConversationSelection.keysOf(list)
+        _state.update {
+            it.copy(selectedConversationKeys = ConversationSelection.toggleAll(it.selectedConversationKeys, keys))
+        }
+    }
+
+    fun cancelSelection() {
+        _state.update { it.copy(selectionMode = false, selectedConversationKeys = emptySet()) }
+    }
+
+    private fun selectedConversations(state: MessagesUiState): List<ConversationSummary> {
+        if (state.selectedConversationKeys.isEmpty()) return emptyList()
+        return (state.conversations + state.archivedConversations).filter {
+            ConversationSelection.keyOf(it.address) in state.selectedConversationKeys
+        }
+    }
+
+    fun archiveSelected() {
+        val st = _state.value
+        val selected = selectedConversations(st)
+        if (selected.isEmpty()) return
+        val keys = selected.map { ConversationSelection.keyOf(it.address) }.filter { it.isNotEmpty() }.toSet()
+        val unarchive = st.viewingArchived
+        val updated = if (unarchive) archivedKeys - keys else archivedKeys + keys
+        persistArchived(updated)
+        _state.update {
+            it.copy(
+                selectionMode = false,
+                selectedConversationKeys = emptySet(),
+                actionSheet = null,
+            ).withDisplayed()
+        }
+        _events.tryEmit(
+            MessagesEvent.Message(
+                if (unarchive) "已取消归档 ${selected.size} 个会话" else "已归档 ${selected.size} 个会话",
+            ),
+        )
+    }
+
+    fun markSelectedRead() {
+        val selected = selectedConversations(_state.value)
+        if (selected.isEmpty()) return
+        selected.forEach { readCleared += SentOverlay.addressKey(it.address) }
+        _state.update {
+            it.copy(
+                selectionMode = false,
+                selectedConversationKeys = emptySet(),
+                actionSheet = null,
+            ).withDisplayed()
+        }
+        viewModelScope.launch {
+            io { selected.forEach { repository.markConversationRead(it.threadId, it.address) } }
+        }
+        _events.tryEmit(MessagesEvent.Message("已标记 ${selected.size} 个会话为已读"))
+    }
+
+    fun toggleSelectedCategory() {
+        val st = _state.value
+        val selected = selectedConversations(st)
+        if (selected.isEmpty()) return
+        val overrides = st.categoryOverrides
+        val allNotifications = selected.all { conversation ->
+            overrides.categoryFor(
+                conversation.address,
+                conversation.snippet,
+                conversation.contactName,
+                conversation.latestMessageId,
+            ) == MessageCategory.NOTIFICATION
+        }
+        val target = if (allNotifications) MessageCategory.MESSAGE else MessageCategory.NOTIFICATION
+        var updated = overrides
+        selected.forEach { updated = updated.withConversation(it.address, target) }
+        applyOverrides(updated)
+        _state.update {
+            it.copy(
+                selectionMode = false,
+                selectedConversationKeys = emptySet(),
+                actionSheet = null,
+            ).withDisplayed()
+        }
+        _events.tryEmit(MessagesEvent.Message(if (target == MessageCategory.NOTIFICATION) "已标为通知" else "已标为消息"))
+    }
+
+    fun requestDeleteSelected() {
+        val selected = selectedConversations(_state.value)
+        if (selected.isEmpty()) return
+        _state.update {
+            it.copy(
+                actionSheet = null,
+                confirm = ConfirmDialogState(
+                    action = ConfirmAction.DELETE_CONVERSATIONS,
+                    title = "删除所选 ${selected.size} 个会话？",
+                    description = "将删除所选会话的全部短信并移入最近删除，30 天内可恢复。",
+                    confirmLabel = "删除",
+                    destructive = true,
+                ),
+            )
+        }
+    }
+
     // ---------- 长按操作 ----------
 
     fun onConversationLongPress(conversation: ConversationSummary) {
@@ -1875,65 +2073,62 @@ class MessagesViewModel(
                 closeChatNow()
             }
             ConfirmAction.DELETE_CONVERSATION -> dialog.conversation?.let(::deleteConversation)
+            ConfirmAction.DELETE_CONVERSATIONS -> deleteSelectedConversations()
             ConfirmAction.DELETE_MESSAGE -> dialog.message?.let(::deleteMessage)
             ConfirmAction.CLEAR_TRASH -> clearTrash()
         }
     }
 
     private fun deleteConversation(conversation: ConversationSummary) {
-        _state.update { it.copy(confirm = null) }
-        val key = SentOverlay.addressKey(conversation.address)
-        val local = localSent[key]?.toList().orEmpty()
+        deleteConversations(listOf(conversation))
+    }
+
+    private fun deleteSelectedConversations() {
+        val selected = selectedConversations(_state.value)
+        if (selected.isEmpty()) {
+            _state.update { it.copy(confirm = null, selectionMode = false, selectedConversationKeys = emptySet()) }
+            return
+        }
+        deleteConversations(selected)
+    }
+
+    private fun deleteConversations(conversations: List<ConversationSummary>) {
+        _state.update { it.copy(confirm = null, selectionMode = false, selectedConversationKeys = emptySet()) }
+        if (conversations.isEmpty()) return
         val now = System.currentTimeMillis()
         viewModelScope.launch {
-            val result = io {
-                val sys = repository.loadMessages(conversation.threadId, conversation.address)
-                repository.deleteConversation(conversation.threadId, conversation.address)
-                sys
-            }
-            result.onSuccess { sys ->
-                localSent.remove(key)
-                overlayNames.remove(key)
-                persistLocalOverlay()
-                val entries = ArrayList<DeletedSms>()
-                sys.forEach { m ->
-                    entries += DeletedSms(
-                        id = m.id,
-                        address = m.address.ifEmpty { conversation.address },
-                        contactName = conversation.contactName,
-                        body = m.body,
-                        date = m.date,
-                        direction = m.direction,
-                        read = m.read,
-                        deletedAt = now,
-                        localOnly = false,
-                    )
+            val entries = ArrayList<DeletedSms>()
+            var deleted = 0
+            var failed = 0
+            var lastError: Throwable? = null
+            var archiveChanged = false
+            for (conversation in conversations) {
+                val key = SentOverlay.addressKey(conversation.address)
+                val local = localSent[key]?.toList().orEmpty()
+                val result = io {
+                    val sys = repository.loadMessages(conversation.threadId, conversation.address)
+                    repository.deleteConversation(conversation.threadId, conversation.address)
+                    sys
                 }
-                local.forEach { m ->
-                    entries += DeletedSms(
-                        id = m.id,
-                        address = m.address,
-                        contactName = conversation.contactName,
-                        body = m.body,
-                        date = m.date,
-                        direction = m.direction,
-                        read = m.read,
-                        deletedAt = now,
-                        localOnly = true,
-                    )
-                }
-                addToTrash(entries)
-                _state.update { it.withDisplayed() }
-                loadConversations(showLoading = false)
-                _events.tryEmit(MessagesEvent.Message("已删除会话，可在最近删除中恢复"))
-            }.onFailure { e ->
-                if (local.isNotEmpty() && e is MessageWriteException && e.message?.startsWith("未找到") == true) {
-                    // 该会话只存在于本地叠加层，没有系统短信可删，直接清理本地即可。
+                result.onSuccess { sys ->
                     localSent.remove(key)
                     overlayNames.remove(key)
-                    persistLocalOverlay()
-                    val entries = local.map { m ->
-                        DeletedSms(
+                    if (archivedKeys.remove(ConversationSelection.keyOf(conversation.address))) archiveChanged = true
+                    sys.forEach { m ->
+                        entries += DeletedSms(
+                            id = m.id,
+                            address = m.address.ifEmpty { conversation.address },
+                            contactName = conversation.contactName,
+                            body = m.body,
+                            date = m.date,
+                            direction = m.direction,
+                            read = m.read,
+                            deletedAt = now,
+                            localOnly = false,
+                        )
+                    }
+                    local.forEach { m ->
+                        entries += DeletedSms(
                             id = m.id,
                             address = m.address,
                             contactName = conversation.contactName,
@@ -1945,13 +2140,49 @@ class MessagesViewModel(
                             localOnly = true,
                         )
                     }
-                    addToTrash(entries)
-                    _state.update { it.withDisplayed() }
-                    _events.tryEmit(MessagesEvent.Message("已删除会话，可在最近删除中恢复"))
-                } else {
-                    _events.tryEmit(MessagesEvent.Message(errorMessage(e, "删除失败，请稍后重试")))
+                    deleted++
+                }.onFailure { e ->
+                    if (local.isNotEmpty() && e is MessageWriteException && e.message?.startsWith("未找到") == true) {
+                        // 该会话只存在于本地叠加层，没有系统短信可删，直接清理本地即可。
+                        localSent.remove(key)
+                        overlayNames.remove(key)
+                        if (archivedKeys.remove(ConversationSelection.keyOf(conversation.address))) archiveChanged = true
+                        local.forEach { m ->
+                            entries += DeletedSms(
+                                id = m.id,
+                                address = m.address,
+                                contactName = conversation.contactName,
+                                body = m.body,
+                                date = m.date,
+                                direction = m.direction,
+                                read = m.read,
+                                deletedAt = now,
+                                localOnly = true,
+                            )
+                        }
+                        deleted++
+                    } else {
+                        failed++
+                        lastError = e
+                    }
                 }
             }
+            persistLocalOverlay()
+            if (archiveChanged) {
+                prefs.edit().putStringSet(KEY_ARCHIVED, HashSet(archivedKeys)).apply()
+            }
+            if (entries.isNotEmpty()) addToTrash(entries)
+            _state.update { it.withDisplayed() }
+            loadConversations(showLoading = false)
+            if (_state.value.query.isNotBlank()) restartSearchIfActive()
+            val error = lastError
+            val text = when {
+                deleted == 0 && error != null -> errorMessage(error, "删除失败，请稍后重试")
+                conversations.size == 1 -> "已删除会话，可在最近删除中恢复"
+                failed > 0 -> "已删除 $deleted 个会话，$failed 个失败"
+                else -> "已删除 $deleted 个会话，可在最近删除中恢复"
+            }
+            _events.tryEmit(MessagesEvent.Message(text))
         }
     }
 
@@ -2033,6 +2264,7 @@ class MessagesViewModel(
         private const val PREFS_NAME = "messages_prefs"
         private const val KEY_PERMISSION_REQUESTED = "permission_requested"
         private const val KEY_PINNED = "pinned_keys"
+        private const val KEY_ARCHIVED = "archived_keys"
         private const val KEY_LOCAL_SENT = "local_sent_overlay"
         private const val KEY_SIM = "selected_subscription_id"
         private const val KEY_DRAFT_PREFIX = "draft_"

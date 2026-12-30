@@ -139,6 +139,7 @@ class MessagesUiStateTest {
         assertEquals(
             listOf(
                 ConfirmAction.DELETE_CONVERSATION,
+                ConfirmAction.DELETE_CONVERSATIONS,
                 ConfirmAction.DELETE_MESSAGE,
                 ConfirmAction.DISCARD_CHAT,
                 ConfirmAction.CLEAR_TRASH,

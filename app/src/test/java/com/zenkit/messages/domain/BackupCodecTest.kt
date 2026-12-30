@@ -51,6 +51,7 @@ class BackupCodecTest {
             settings = settings,
             overrides = overrides,
             pinnedKeys = listOf("13800138000", "10086"),
+            archivedKeys = listOf("13900139000"),
             scheduledMessages = listOf(
                 ScheduledMessage("id-1", "13800138000", "稍后发送", 1_900_000_100_000L, 2),
                 ScheduledMessage("id-2", "10086", "无卡槽", 1_900_000_200_000L, null),

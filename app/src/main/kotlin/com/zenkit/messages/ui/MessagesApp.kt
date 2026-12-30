@@ -327,6 +327,9 @@ fun MessagesApp(viewModel: MessagesViewModel) {
         target = state.actionSheet,
         pinned = (state.actionSheet as? LongPressTarget.Conversation)
             ?.let { viewModel.isPinned(it.conversation.address) } ?: false,
+        archived = (state.actionSheet as? LongPressTarget.Conversation)
+            ?.let { viewModel.isArchived(it.conversation.address) } ?: false,
+        canMultiSelect = state.actionSheet is LongPressTarget.Conversation && !state.queryActive,
         canSaveContact = canSaveContact,
         categoryLabelFor = { target ->
             val overrides = state.categoryOverrides
@@ -359,6 +362,12 @@ fun MessagesApp(viewModel: MessagesViewModel) {
         onTogglePin = {
             (state.actionSheet as? LongPressTarget.Conversation)?.let { viewModel.togglePin(it.conversation) }
         },
+        onToggleArchive = {
+            (state.actionSheet as? LongPressTarget.Conversation)?.let { viewModel.toggleArchive(it.conversation) }
+        },
+        onMultiSelect = {
+            (state.actionSheet as? LongPressTarget.Conversation)?.let { viewModel.startSelection(it.conversation) }
+        },
         onSaveContact = viewModel::requestSaveContact,
         onDelete = viewModel::requestDeleteActionSheetTarget,
         onDismiss = viewModel::dismissActionSheet,
@@ -381,6 +390,8 @@ fun MessagesApp(viewModel: MessagesViewModel) {
 private fun ActionSheetHost(
     target: LongPressTarget?,
     pinned: Boolean,
+    archived: Boolean,
+    canMultiSelect: Boolean,
     canSaveContact: Boolean,
     categoryLabelFor: (LongPressTarget) -> String,
     onToggleCategory: (LongPressTarget) -> Unit,
@@ -388,6 +399,8 @@ private fun ActionSheetHost(
     onCopyCode: () -> Unit,
     onResend: () -> Unit,
     onTogglePin: () -> Unit,
+    onToggleArchive: () -> Unit,
+    onMultiSelect: () -> Unit,
     onSaveContact: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -439,6 +452,8 @@ private fun ActionSheetHost(
             ActionSheetPanel(
                 target = current,
                 pinned = pinned,
+                archived = archived,
+                canMultiSelect = canMultiSelect,
                 canSaveContact = canSaveContact,
                 categoryLabel = categoryLabelFor(current),
                 onToggleCategory = {
@@ -449,6 +464,8 @@ private fun ActionSheetHost(
                 onCopyCode = onCopyCode,
                 onResend = onResend,
                 onTogglePin = onTogglePin,
+                onToggleArchive = onToggleArchive,
+                onMultiSelect = onMultiSelect,
                 onSaveContact = onSaveContact,
                 onDelete = onDelete,
                 onDismiss = onDismiss,
@@ -467,6 +484,8 @@ private fun ActionSheetHost(
 private fun ActionSheetPanel(
     target: LongPressTarget,
     pinned: Boolean,
+    archived: Boolean,
+    canMultiSelect: Boolean,
     canSaveContact: Boolean,
     categoryLabel: String,
     onToggleCategory: () -> Unit,
@@ -474,6 +493,8 @@ private fun ActionSheetPanel(
     onCopyCode: () -> Unit,
     onResend: () -> Unit,
     onTogglePin: () -> Unit,
+    onToggleArchive: () -> Unit,
+    onMultiSelect: () -> Unit,
     onSaveContact: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -589,6 +610,30 @@ private fun ActionSheetPanel(
                     onTogglePin()
                 },
             )
+            ActionSheetRow(
+                icon = MessagesIconKind.Archive,
+                label = if (archived) "取消归档" else "归档会话",
+                tint = palette.text,
+                iconTint = palette.onAccentSoft,
+                iconBackground = palette.accentSoft,
+                onClick = {
+                    haptics.tick()
+                    onToggleArchive()
+                },
+            )
+            if (canMultiSelect) {
+                ActionSheetRow(
+                    icon = MessagesIconKind.Select,
+                    label = "多选",
+                    tint = palette.text,
+                    iconTint = palette.onAccentSoft,
+                    iconBackground = palette.accentSoft,
+                    onClick = {
+                        haptics.tick()
+                        onMultiSelect()
+                    },
+                )
+            }
         }
         ActionSheetRow(
             icon = if (categoryLabel == "标为通知") MessagesIconKind.Bell else MessagesIconKind.Message,
@@ -694,8 +739,11 @@ private fun ConfirmDialog(
     val palette = LocalMessagesPalette.current
     val haptics = rememberMessagesHaptics()
     val iconInfo: Triple<MessagesIconKind, Color, Color> = when (dialog.action) {
-        ConfirmAction.DELETE_CONVERSATION, ConfirmAction.DELETE_MESSAGE, ConfirmAction.CLEAR_TRASH ->
-            Triple(MessagesIconKind.Delete, palette.dangerSoft, palette.danger)
+        ConfirmAction.DELETE_CONVERSATION,
+        ConfirmAction.DELETE_CONVERSATIONS,
+        ConfirmAction.DELETE_MESSAGE,
+        ConfirmAction.CLEAR_TRASH,
+        -> Triple(MessagesIconKind.Delete, palette.dangerSoft, palette.danger)
         ConfirmAction.DISCARD_CHAT ->
             Triple(MessagesIconKind.Close, palette.dangerSoft, palette.danger)
     }

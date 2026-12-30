@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,6 +94,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.classify.NotificationGroup
 import com.zenkit.messages.domain.classify.NotificationKind
 import com.zenkit.messages.domain.format.ConversationDisplay
@@ -101,6 +103,7 @@ import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.time.MessageTime
 import com.zenkit.messages.ui.ConversationOrder
+import com.zenkit.messages.ui.ConversationSelection
 import com.zenkit.messages.ui.ListTab
 import com.zenkit.messages.ui.MessagesUiState
 import com.zenkit.messages.ui.MessagesViewModel
@@ -116,9 +119,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 
-private enum class ListHeaderMode { TITLE, SEARCH }
+private enum class ListHeaderMode { TITLE, SEARCH, ARCHIVE }
 
-private enum class ListContentState { LOADING, ERROR, EMPTY, EMPTY_MESSAGES, EMPTY_NOTIFICATIONS, RESULTS, LIST }
+private enum class ListContentState { LOADING, ERROR, EMPTY, EMPTY_MESSAGES, EMPTY_NOTIFICATIONS, EMPTY_ARCHIVED, RESULTS, LIST }
 
 private fun conversationKey(conversation: ConversationSummary): String =
     conversation.threadId?.let { "thread-$it" } ?: "address-${conversation.address}-${conversation.date}"
@@ -146,7 +149,9 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
         keyboard?.hide()
     }
 
-    BackHandler(enabled = searching) { closeSearch() }
+    BackHandler(enabled = state.selectionMode) { viewModel.cancelSelection() }
+    BackHandler(enabled = !state.selectionMode && state.viewingArchived) { viewModel.closeArchive() }
+    BackHandler(enabled = !state.selectionMode && !state.viewingArchived && searching) { closeSearch() }
     LaunchedEffect(searching) {
         if (!searching && state.query.isNotEmpty()) viewModel.clearQuery()
     }
@@ -156,18 +161,44 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
         }
     }
-    val headerMode = if (searching) ListHeaderMode.SEARCH else ListHeaderMode.TITLE
+    val headerMode = when {
+        state.viewingArchived && !state.selectionMode -> ListHeaderMode.ARCHIVE
+        searching && !state.selectionMode -> ListHeaderMode.SEARCH
+        else -> ListHeaderMode.TITLE
+    }
 
     // 会话内只播放一次入场动效的已出现会话 key（普通集合，避免触发额外重组）
     val animatedIds = remember { hashSetOf<String>() }
     var fabShown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { fabShown = true }
-    val showTabs = state.settings.splitTabs && !searching && state.permission == PermissionUiState.GRANTED
+    val showTabs = state.settings.splitTabs &&
+        !searching &&
+        state.permission == PermissionUiState.GRANTED &&
+        !state.selectionMode &&
+        !state.viewingArchived
     val fabBottomPadding by animateDpAsState(
         targetValue = if (showTabs) 92.dp else 20.dp,
         animationSpec = tween(220),
         label = "fabBottomPadding",
     )
+    val selectionList = when {
+        state.viewingArchived -> state.archivedConversations
+        state.settings.splitTabs && state.listTab == ListTab.NOTIFICATIONS -> state.notificationGroups.map { it.latest }
+        state.settings.splitTabs && state.listTab == ListTab.MESSAGES -> state.messageConversations
+        else -> state.conversations
+    }
+    val selectionKeys = ConversationSelection.keysOf(selectionList)
+    val selectedConversations = (state.conversations + state.archivedConversations).filter {
+        ConversationSelection.keyOf(it.address) in state.selectedConversationKeys
+    }
+    val selectedAllNotifications = selectedConversations.isNotEmpty() && selectedConversations.all { conversation ->
+        state.categoryOverrides.categoryFor(
+            conversation.address,
+            conversation.snippet,
+            conversation.contactName,
+            conversation.latestMessageId,
+        ) == MessageCategory.NOTIFICATION
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -177,43 +208,68 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                     .statusBarsPadding()
                     .padding(horizontal = 20.dp),
             ) {
-                AnimatedContent(
-                    targetState = headerMode,
-                    transitionSpec = {
-                        (fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 5 }) togetherWith
-                            (fadeOut(tween(120)) + slideOutVertically(tween(160)) { -it / 6 })
-                    },
-                    label = "listHeader",
-                ) { mode ->
-                    when (mode) {
-                        ListHeaderMode.TITLE -> TitleHeader(
-                            totalCount = state.totalCount,
-                            unreadCount = state.unreadCount,
-                            collapsed = collapsed,
-                            onRefresh = {
-                                haptics.tick()
-                                viewModel.refresh()
-                            },
-                            onSearch = {
-                                haptics.tick()
-                                searching = true
-                            },
-                            onSettings = {
-                                haptics.tick()
-                                viewModel.openSettings()
-                            },
-                        )
+                if (state.selectionMode) {
+                    SelectionHeader(
+                        selectedCount = state.selectedConversationKeys.size,
+                        allSelected = ConversationSelection.allSelected(state.selectedConversationKeys, selectionKeys),
+                        hasItems = selectionKeys.isNotEmpty(),
+                        onCancel = {
+                            haptics.tick()
+                            viewModel.cancelSelection()
+                        },
+                        onToggleAll = {
+                            haptics.tick()
+                            viewModel.toggleSelectAll()
+                        },
+                    )
+                } else {
+                    AnimatedContent(
+                        targetState = headerMode,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 5 }) togetherWith
+                                (fadeOut(tween(120)) + slideOutVertically(tween(160)) { -it / 6 })
+                        },
+                        label = "listHeader",
+                    ) { mode ->
+                        when (mode) {
+                            ListHeaderMode.TITLE -> TitleHeader(
+                                totalCount = state.totalCount,
+                                unreadCount = state.unreadCount,
+                                collapsed = collapsed,
+                                onRefresh = {
+                                    haptics.tick()
+                                    viewModel.refresh()
+                                },
+                                onSearch = {
+                                    haptics.tick()
+                                    searching = true
+                                },
+                                onSettings = {
+                                    haptics.tick()
+                                    viewModel.openSettings()
+                                },
+                            )
 
-                        ListHeaderMode.SEARCH -> SearchHeader(
-                            query = state.query,
-                            onQueryChange = viewModel::onQueryChange,
-                            onClose = closeSearch,
-                        )
+                            ListHeaderMode.SEARCH -> SearchHeader(
+                                query = state.query,
+                                onQueryChange = viewModel::onQueryChange,
+                                onClose = closeSearch,
+                            )
+
+                            ListHeaderMode.ARCHIVE -> ArchiveTitleHeader(
+                                count = state.archivedConversations.size,
+                                collapsed = collapsed,
+                                onBack = {
+                                    haptics.tick()
+                                    viewModel.closeArchive()
+                                },
+                            )
+                        }
                     }
                 }
 
                 val dividerAlpha by animateFloatAsState(
-                    targetValue = if (collapsed && !searching) 1f else 0f,
+                    targetValue = if (collapsed && !searching && !state.selectionMode) 1f else 0f,
                     animationSpec = tween(200),
                     label = "headerDivider",
                 )
@@ -227,7 +283,12 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                 )
             }
 
-            if (!state.isDefaultSms && !searching && state.permission == com.zenkit.messages.ui.PermissionUiState.GRANTED) {
+            if (!state.isDefaultSms &&
+                !searching &&
+                !state.selectionMode &&
+                !state.viewingArchived &&
+                state.permission == com.zenkit.messages.ui.PermissionUiState.GRANTED
+            ) {
                 DefaultSmsBanner(
                     onSetDefault = {
                         haptics.tick()
@@ -236,17 +297,35 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                 )
             }
 
+            if (!state.viewingArchived &&
+                !state.selectionMode &&
+                !searching &&
+                state.archivedConversations.isNotEmpty() &&
+                state.permission == com.zenkit.messages.ui.PermissionUiState.GRANTED
+            ) {
+                ArchivedBar(
+                    count = state.archivedConversations.size,
+                    onClick = {
+                        haptics.tick()
+                        viewModel.openArchive()
+                    },
+                )
+            }
+
             val splitTabs = state.settings.splitTabs
-            val swipeEnabled = state.settings.swipeDelete
+            val swipeEnabled = state.settings.swipeDelete && !state.selectionMode
             val contentState = when {
-                state.loading && state.conversations.isEmpty() -> ListContentState.LOADING
-                state.error != null && state.conversations.isEmpty() -> ListContentState.ERROR
-                state.queryActive -> ListContentState.RESULTS
+                state.loading && state.conversations.isEmpty() && state.archivedConversations.isEmpty() ->
+                    ListContentState.LOADING
+                state.error != null && state.conversations.isEmpty() && state.archivedConversations.isEmpty() ->
+                    ListContentState.ERROR
+                state.viewingArchived && state.archivedConversations.isEmpty() -> ListContentState.EMPTY_ARCHIVED
+                state.queryActive && !state.viewingArchived -> ListContentState.RESULTS
                 splitTabs && state.listTab == ListTab.MESSAGES && state.messageConversations.isEmpty() ->
                     ListContentState.EMPTY_MESSAGES
                 splitTabs && state.listTab == ListTab.NOTIFICATIONS && state.notificationGroups.isEmpty() ->
                     ListContentState.EMPTY_NOTIFICATIONS
-                !splitTabs && state.conversations.isEmpty() -> ListContentState.EMPTY
+                !state.viewingArchived && !splitTabs && state.conversations.isEmpty() -> ListContentState.EMPTY
                 else -> ListContentState.LIST
             }
 
@@ -332,14 +411,34 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                                 )
                             }
 
+                            ListContentState.EMPTY_ARCHIVED -> ListCenteredState {
+                                StateBadge(MessagesIconKind.Archive)
+                                Spacer(Modifier.height(16.dp))
+                                Text("暂无归档会话", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "长按会话或进入多选后，\n可将不常用的会话归档到这里。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.muted,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(20.dp))
+                                PillButton(
+                                    label = "返回短信",
+                                    primary = false,
+                                    icon = MessagesIconKind.Back,
+                                    onClick = viewModel::closeArchive,
+                                )
+                            }
+
                             ListContentState.RESULTS -> SearchResults(state = state, zone = zone, now = now, viewModel = viewModel)
 
                             ListContentState.LIST -> {
-                                val showNotificationGroups = splitTabs && state.listTab == ListTab.NOTIFICATIONS
-                                val conversations = if (splitTabs && state.listTab == ListTab.MESSAGES) {
-                                    state.messageConversations
-                                } else {
-                                    state.conversations
+                                val showNotificationGroups = splitTabs && state.listTab == ListTab.NOTIFICATIONS && !state.viewingArchived
+                                val conversations = when {
+                                    state.viewingArchived -> state.archivedConversations
+                                    splitTabs && state.listTab == ListTab.MESSAGES -> state.messageConversations
+                                    else -> state.conversations
                                 }
                                 LazyColumn(
                                     state = listState,
@@ -383,8 +482,22 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                                                 animateIn = animatedIds.add(key),
                                                 appearDelay = minOf(index, 8) * 26,
                                                 pinned = ConversationOrder.key(group.address) in state.pinnedKeys,
-                                                onClick = { viewModel.openNotificationGroup(group) },
-                                                onLongClick = { viewModel.onConversationLongPress(group.latest) },
+                                                selectable = state.selectionMode,
+                                                selected = ConversationSelection.keyOf(group.address) in state.selectedConversationKeys,
+                                                onClick = {
+                                                    if (state.selectionMode) {
+                                                        viewModel.toggleSelection(group.latest)
+                                                    } else {
+                                                        viewModel.openNotificationGroup(group)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (state.selectionMode) {
+                                                        viewModel.toggleSelection(group.latest)
+                                                    } else {
+                                                        viewModel.onConversationLongPress(group.latest)
+                                                    }
+                                                },
                                             )
                                         }
                                     } else {
@@ -400,9 +513,23 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                                                 animateIn = animatedIds.add(key),
                                                 appearDelay = minOf(index, 8) * 26,
                                                 pinned = ConversationOrder.key(conversation.address) in state.pinnedKeys,
+                                                selectable = state.selectionMode,
+                                                selected = ConversationSelection.keyOf(conversation.address) in state.selectedConversationKeys,
                                                 swipeEnabled = swipeEnabled,
-                                                onClick = { viewModel.openConversation(conversation) },
-                                                onLongClick = { viewModel.onConversationLongPress(conversation) },
+                                                onClick = {
+                                                    if (state.selectionMode) {
+                                                        viewModel.toggleSelection(conversation)
+                                                    } else {
+                                                        viewModel.openConversation(conversation)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (state.selectionMode) {
+                                                        viewModel.toggleSelection(conversation)
+                                                    } else {
+                                                        viewModel.onConversationLongPress(conversation)
+                                                    }
+                                                },
                                                 onSwipeDelete = { viewModel.swipeDeleteConversation(conversation) },
                                             )
                                         }
@@ -436,7 +563,7 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
         }
 
         AnimatedVisibility(
-            visible = fabShown,
+            visible = fabShown && !state.selectionMode && !state.viewingArchived,
             enter = scaleIn(
                 spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
                 initialScale = 0.6f,
@@ -477,6 +604,26 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                     strokeWidth = 2.4.dp,
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = state.selectionMode,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 },
+            exit = fadeOut(tween(120)) + slideOutVertically(tween(160)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+        ) {
+            SelectionActionBar(
+                archived = state.viewingArchived,
+                categoryLabel = if (selectedAllNotifications) "标为消息" else "标为通知",
+                categoryIcon = if (selectedAllNotifications) MessagesIconKind.Message else MessagesIconKind.Bell,
+                onRead = viewModel::markSelectedRead,
+                onCategory = viewModel::toggleSelectedCategory,
+                onArchive = viewModel::archiveSelected,
+                onDelete = viewModel::requestDeleteSelected,
+            )
         }
     }
 }
@@ -539,6 +686,244 @@ private fun TitleHeader(
             description = "打开设置",
             onClick = onSettings,
         )
+    }
+}
+
+@Composable
+private fun SelectionHeader(
+    selectedCount: Int,
+    allSelected: Boolean,
+    hasItems: Boolean,
+    onCancel: () -> Unit,
+    onToggleAll: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "已选 $selectedCount 项",
+            style = MaterialTheme.typography.titleLarge,
+            color = palette.text,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+        )
+        if (hasItems) {
+            HeaderTextAction(
+                label = if (allSelected) "取消全选" else "全选",
+                tint = palette.onAccentSoft,
+                onClick = onToggleAll,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        HeaderTextAction(label = "取消", tint = palette.muted, onClick = onCancel)
+    }
+}
+
+@Composable
+private fun HeaderTextAction(
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .pressScale(interaction, pressedScale = 0.93f)
+            .clip(MessagesShapes.Pill)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ArchiveTitleHeader(
+    count: Int,
+    collapsed: Boolean,
+    onBack: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val topPadding by animateDpAsState(
+        targetValue = if (collapsed) 4.dp else 10.dp,
+        animationSpec = tween(220),
+        label = "archiveTopPadding",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = topPadding, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HeaderIconButton(
+            icon = MessagesIconKind.Back,
+            description = "返回短信",
+            onClick = onBack,
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(text = "已归档", style = MaterialTheme.typography.headlineLarge, color = palette.text)
+            Text(
+                text = "共 $count 个会话",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.muted,
+                modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArchivedBar(count: Int, onClick: () -> Unit) {
+    val palette = LocalMessagesPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .pressScale(interaction, pressedScale = 0.98f)
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, RoundedCornerShape(18.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MessagesIcon(
+            kind = MessagesIconKind.Archive,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = palette.onAccentSoft,
+            strokeWidth = 1.9.dp,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "已归档 $count 个会话",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.text,
+            modifier = Modifier.weight(1f),
+        )
+        MessagesIcon(
+            kind = MessagesIconKind.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = palette.muted,
+        )
+    }
+}
+
+@Composable
+private fun SelectionActionBar(
+    archived: Boolean,
+    categoryLabel: String,
+    categoryIcon: MessagesIconKind,
+    onRead: () -> Unit,
+    onCategory: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 12.dp,
+                shape = MessagesShapes.Pill,
+                ambientColor = Color.Black.copy(alpha = 0.16f),
+                spotColor = Color.Black.copy(alpha = 0.2f),
+            )
+            .clip(MessagesShapes.Pill)
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, MessagesShapes.Pill)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SelectionAction(label = "已读", icon = MessagesIconKind.Check, tint = palette.text, onClick = onRead)
+        SelectionAction(label = categoryLabel, icon = categoryIcon, tint = palette.text, onClick = onCategory)
+        SelectionAction(
+            label = if (archived) "取消归档" else "归档",
+            icon = MessagesIconKind.Archive,
+            tint = palette.text,
+            onClick = onArchive,
+        )
+        SelectionAction(label = "删除", icon = MessagesIconKind.Delete, tint = palette.danger, onClick = onDelete)
+    }
+}
+
+@Composable
+private fun RowScope.SelectionAction(
+    label: String,
+    icon: MessagesIconKind,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val haptics = rememberMessagesHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .pressScale(interaction, pressedScale = 0.92f)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            }
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        MessagesIcon(
+            kind = icon,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = tint,
+            strokeWidth = 1.9.dp,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SelectIndicator(selected: Boolean) {
+    val palette = LocalMessagesPalette.current
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(if (selected) palette.accent else palette.surface)
+            .border(1.5.dp, if (selected) palette.accent else palette.hairline, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            MessagesIcon(
+                kind = MessagesIconKind.Check,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = palette.onAccent,
+                strokeWidth = 2.6.dp,
+            )
+        }
     }
 }
 
@@ -974,6 +1359,8 @@ private fun SwipeableConversationRow(
     animateIn: Boolean,
     appearDelay: Int,
     pinned: Boolean,
+    selectable: Boolean,
+    selected: Boolean,
     swipeEnabled: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -987,6 +1374,8 @@ private fun SwipeableConversationRow(
             animateIn = animateIn,
             appearDelay = appearDelay,
             pinned = pinned,
+            selectable = selectable,
+            selected = selected,
             onClick = onClick,
             onLongClick = onLongClick,
         )
@@ -1082,6 +1471,8 @@ private fun SwipeableConversationRow(
                 animateIn = animateIn,
                 appearDelay = appearDelay,
                 pinned = pinned,
+                selectable = selectable,
+                selected = selected,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
@@ -1164,6 +1555,8 @@ private fun NotificationGroupRow(
     animateIn: Boolean,
     appearDelay: Int,
     pinned: Boolean,
+    selectable: Boolean,
+    selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1190,7 +1583,7 @@ private fun NotificationGroupRow(
             }
             .pressScale(interaction, pressedScale = 0.978f)
             .clip(shape)
-            .background(palette.surface)
+            .background(if (selected) palette.accentSoft else palette.surface)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -1206,6 +1599,10 @@ private fun NotificationGroupRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectable) {
+            SelectIndicator(selected = selected)
+            Spacer(Modifier.width(10.dp))
+        }
         ConversationAvatar(title = title, size = 46.dp, address = group.address)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -1312,6 +1709,8 @@ private fun ConversationRow(
     animateIn: Boolean,
     appearDelay: Int,
     pinned: Boolean,
+    selectable: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1343,7 +1742,7 @@ private fun ConversationRow(
             }
             .pressScale(interaction, pressedScale = 0.978f)
             .clip(shape)
-            .background(palette.surface)
+            .background(if (selected) palette.accentSoft else palette.surface)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -1359,6 +1758,10 @@ private fun ConversationRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectable) {
+            SelectIndicator(selected = selected)
+            Spacer(Modifier.width(10.dp))
+        }
         ConversationAvatar(title = title, size = 46.dp, address = conversation.address)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

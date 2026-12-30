@@ -11,13 +11,14 @@ import com.zenkit.messages.domain.schedule.ScheduledMessage
 import com.zenkit.messages.domain.schedule.ScheduledSendRules
 import com.zenkit.messages.domain.settings.MessagesSettings
 
-/** 一次本地备份包含的全部内容：应用设置、拦截规则、分类纠正、置顶、定时短信与最近短信。 */
+/** 一次本地备份包含的全部内容：应用设置、拦截规则、分类纠正、置顶、归档、定时短信与最近短信。 */
 data class BackupData(
     val version: Int = BackupCodec.FORMAT_VERSION,
     val exportedAt: Long = 0L,
     val settings: MessagesSettings = MessagesSettings(),
     val overrides: CategoryOverrides = CategoryOverrides(),
     val pinnedKeys: List<String> = emptyList(),
+    val archivedKeys: List<String> = emptyList(),
     val scheduledMessages: List<ScheduledMessage> = emptyList(),
     val messages: List<SmsMessage> = emptyList(),
 )
@@ -66,6 +67,7 @@ object BackupCodec {
                 },
             ),
             "pinnedKeys" to data.pinnedKeys,
+            "archivedKeys" to data.archivedKeys,
             "scheduledMessages" to data.scheduledMessages.take(ScheduledSendRules.MAX_PENDING).map { item ->
                 linkedMapOf(
                     "id" to item.id,
@@ -109,6 +111,7 @@ object BackupCodec {
             settings = decodeSettings(root["settings"] as? Map<*, *>),
             overrides = decodeOverrides(root["overrides"] as? Map<*, *>),
             pinnedKeys = readStringList(root["pinnedKeys"]),
+            archivedKeys = readStringList(root["archivedKeys"]),
             scheduledMessages = decodeScheduled(root["scheduledMessages"]),
             messages = decodeMessages(root["messages"]),
         )
