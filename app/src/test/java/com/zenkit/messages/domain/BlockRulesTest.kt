@@ -94,6 +94,92 @@ class BlockRulesTest {
     }
 
     @Test
+    fun prefixRulesMatchNormalizedAndWildcardInput() {
+        val rules = BlockRules()
+            .withPrefix(" 1069* ")
+            .withPrefix("+852")
+        assertTrue(rules.active)
+        assertTrue("1069" in rules.prefixes)
+        assertTrue("+852" in rules.prefixes)
+        assertEquals(
+            BlockReason.PREFIX,
+            rules.match("10691234", "你好", null, MessageCategory.MESSAGE),
+        )
+        assertEquals(
+            BlockReason.PREFIX,
+            rules.match("+852 9123 4567", "你好", null, MessageCategory.MESSAGE),
+        )
+        assertEquals(
+            BlockReason.PREFIX,
+            rules.match("85291234567", "你好", null, MessageCategory.MESSAGE),
+        )
+        assertNull(rules.match("13800138000", "你好", null, MessageCategory.MESSAGE))
+        assertNull(rules.match("10086", "你好", null, MessageCategory.NOTIFICATION))
+        val removed = rules.withoutPrefix("1069*").withoutPrefix("+852")
+        assertFalse(removed.active)
+    }
+
+    @Test
+    fun prefixNormalizationRejectsInvalidAndBlankInput() {
+        assertEquals("1069", BlockRules.normalizePrefix(" 1069* "))
+        assertEquals("+852", BlockRules.normalizePrefix("+852*"))
+        assertEquals("106912", BlockRules.normalizePrefix("1069 12"))
+        assertEquals("", BlockRules.normalizePrefix("   "))
+        assertEquals("", BlockRules.normalizePrefix("***"))
+        assertEquals("", BlockRules.normalizePrefix("1"))
+        assertEquals("", BlockRules.normalizePrefix("abc"))
+        val empty = BlockRules()
+        assertEquals(empty, empty.withPrefix("   "))
+        assertEquals(empty, empty.withPrefix("1*"))
+        assertEquals(empty, empty.withoutPrefix("   "))
+    }
+
+    @Test
+    fun builtinKeywordLibraryIsOptInAndConstantOnly() {
+        val disabled = BlockRules()
+        assertFalse(disabled.active)
+        assertNull(disabled.match("13800138000", "专业代开发票，稳赚不赔", null, MessageCategory.MESSAGE))
+
+        val enabled = BlockRules(builtinKeywords = true)
+        assertTrue(enabled.active)
+        assertEquals(
+            BlockReason.KEYWORD,
+            enabled.match("13800138000", "专业代开发票，稳赚不赔", null, MessageCategory.MESSAGE),
+        )
+        assertNull(enabled.match("13800138000", "晚上一起吃饭", null, MessageCategory.MESSAGE))
+        assertTrue(BlockRules.BUILTIN_KEYWORDS.contains("刷单"))
+        assertEquals("内置词库", enabled.summary())
+    }
+
+    @Test
+    fun rulePrecedenceNumbersBeforePrefixesBeforeKeywordsAndAllowBypasses() {
+        val rules = BlockRules(
+            numbers = setOf("10691234"),
+            prefixes = setOf("1069"),
+            keywords = setOf("发票"),
+            builtinKeywords = true,
+        )
+        assertEquals(
+            BlockReason.BLACKLIST,
+            rules.match("10691234", "代开发票", null, MessageCategory.MESSAGE),
+        )
+        assertEquals(
+            BlockReason.PREFIX,
+            rules.match("10699999", "代开发票", null, MessageCategory.MESSAGE),
+        )
+        assertNull(rules.allow("10699999").match("10699999", "代开发票", null, MessageCategory.MESSAGE))
+    }
+
+    @Test
+    fun summaryReflectsPrefixAndBuiltinRules() {
+        val rules = BlockRules(
+            prefixes = setOf("1069", "+852"),
+            builtinKeywords = true,
+        )
+        assertEquals("号段 2 · 内置词库", rules.summary())
+    }
+
+    @Test
     fun autoDeleteByDaysOtpAndNotifications() {
         val now = 10 * AutoDeletePolicy.DAY_MS
         val byDays = AutoDeletePolicy(byDays = 30)

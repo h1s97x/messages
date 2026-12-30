@@ -6,6 +6,7 @@ import com.zenkit.messages.domain.sms.VerificationCode
 
 enum class BlockReason(val label: String) {
     BLACKLIST("号码黑名单"),
+    PREFIX("号段拦截"),
     KEYWORD("关键字"),
     SERVICE("服务号"),
     UNKNOWN("陌生号码"),
@@ -14,13 +15,16 @@ enum class BlockReason(val label: String) {
 /** 拦截规则：只在本应用内过滤与提醒层面生效，不阻止运营商送达。 */
 data class BlockRules(
     val numbers: Set<String> = emptySet(),
+    val prefixes: Set<String> = emptySet(),
     val keywords: Set<String> = emptySet(),
+    val builtinKeywords: Boolean = false,
     val blockUnknown: Boolean = false,
     val blockService: Boolean = false,
     val allowed: Set<String> = emptySet(),
 ) {
     val active: Boolean
-        get() = numbers.isNotEmpty() || keywords.isNotEmpty() || blockUnknown || blockService
+        get() = numbers.isNotEmpty() || prefixes.isNotEmpty() || keywords.isNotEmpty() ||
+            builtinKeywords || blockUnknown || blockService
 
     fun match(
         address: String,
@@ -32,7 +36,8 @@ data class BlockRules(
         val key = PhoneNumber.canonicalKey(address).ifEmpty { address.trim() }
         if (key.isNotEmpty() && key in allowed) return null
         if (numbers.any { normalizeNumber(it) == key }) return BlockReason.BLACKLIST
-        if (keywords.any { keyword -> keyword.isNotBlank() && body.contains(keyword.trim(), ignoreCase = true) }) {
+        if (prefixes.any { prefix -> matchesPrefix(prefix, address, key) }) return BlockReason.PREFIX
+        if (matchesKeyword(body)) {
             return BlockReason.KEYWORD
         }
         if (blockService && (category == MessageCategory.NOTIFICATION || isServiceAddress(address))) {
@@ -64,6 +69,40 @@ data class BlockRules(
         return copy(numbers = numbers - normalized)
     }
 
+    fun withPrefix(raw: String): BlockRules {
+        val normalized = normalizePrefix(raw)
+        if (normalized.isEmpty()) return this
+        return copy(prefixes = prefixes + normalized)
+    }
+
+    fun withoutPrefix(raw: String): BlockRules {
+        val normalized = normalizePrefix(raw)
+        if (normalized.isEmpty()) return this
+        return copy(prefixes = prefixes - normalized)
+    }
+
+    private fun matchesKeyword(body: String): Boolean {
+        if (keywords.any { keyword -> keyword.isNotBlank() && body.contains(keyword.trim(), ignoreCase = true) }) {
+            return true
+        }
+        if (builtinKeywords) {
+            return BUILTIN_KEYWORDS.any { keyword -> body.contains(keyword, ignoreCase = true) }
+        }
+        return false
+    }
+
+    private fun matchesPrefix(prefix: String, address: String, key: String): Boolean {
+        val digits = PhoneNumber.digits(address)
+        if (prefix.startsWith("+")) {
+            val bare = prefix.substring(1)
+            if (bare.isEmpty()) return false
+            return PhoneNumber.normalize(address).startsWith(prefix) ||
+                digits.startsWith(bare) ||
+                key.startsWith(bare)
+        }
+        return key.startsWith(prefix) || digits.startsWith(prefix)
+    }
+
     fun withKeyword(raw: String): BlockRules {
         val keyword = raw.trim()
         if (keyword.isEmpty()) return this
@@ -82,15 +121,34 @@ data class BlockRules(
     fun summary(): String {
         val parts = ArrayList<String>()
         if (numbers.isNotEmpty()) parts += "号码 ${numbers.size}"
+        if (prefixes.isNotEmpty()) parts += "号段 ${prefixes.size}"
         if (keywords.isNotEmpty()) parts += "关键字 ${keywords.size}"
+        if (builtinKeywords) parts += "内置词库"
         if (blockUnknown) parts += "陌生号码"
         if (blockService) parts += "服务号"
         return if (parts.isEmpty()) "未开启" else parts.joinToString(" · ")
     }
 
     companion object {
+        /** 内置本地高频营销词库：仅常量匹配，可一键开关，不联网、不更新。 */
+        val BUILTIN_KEYWORDS: List<String> = listOf(
+            "代开发票", "无抵押贷款", "低息贷款", "高额回报", "内部渠道",
+            "刷单", "高薪兼职", "兼职日结", "返利", "稳赚", "荐股",
+            "博彩", "裸聊", "中奖", "免费领取", "套现", "征信修复",
+        )
+
         fun normalizeNumber(raw: String): String =
             PhoneNumber.canonicalKey(raw).ifEmpty { raw.trim() }
+
+        /** 号段前缀归一化：去掉尾部通配符 * 与空格分隔符，至少保留 2 位数字。 */
+        fun normalizePrefix(raw: String): String {
+            val trimmed = raw.trim().trimEnd('*').trim()
+            if (trimmed.isEmpty()) return ""
+            val normalized = PhoneNumber.normalize(trimmed)
+            if (normalized.isEmpty()) return ""
+            if (normalized.count { it.isDigit() } < 2) return ""
+            return normalized
+        }
     }
 }
 

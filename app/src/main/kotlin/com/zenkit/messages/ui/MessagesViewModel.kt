@@ -27,6 +27,7 @@ import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.rules.AutoDeletePolicy
+import com.zenkit.messages.domain.rules.BlockRules
 import com.zenkit.messages.domain.search.ConversationSearch
 import com.zenkit.messages.domain.settings.MessagesSettings
 import com.zenkit.messages.domain.sms.SendToRequest
@@ -521,7 +522,7 @@ class MessagesViewModel(
         }
 
     fun addBlockNumber(raw: String): Boolean {
-        val normalized = com.zenkit.messages.domain.rules.BlockRules.normalizeNumber(raw)
+        val normalized = BlockRules.normalizeNumber(raw)
         if (normalized.isEmpty()) {
             _events.tryEmit(MessagesEvent.Message("请输入要拦截的号码"))
             return false
@@ -561,6 +562,32 @@ class MessagesViewModel(
         _events.tryEmit(MessagesEvent.Message("已移除关键字拦截"))
     }
 
+    fun addBlockPrefix(raw: String): Boolean {
+        val normalized = BlockRules.normalizePrefix(raw)
+        if (normalized.isEmpty()) {
+            _events.tryEmit(MessagesEvent.Message("请输入号段前缀，如 1069* 或 +852"))
+            return false
+        }
+        val current = _state.value.settings.blockRules
+        if (normalized in current.prefixes) {
+            _events.tryEmit(MessagesEvent.Message("该号段已在拦截列表中"))
+            return false
+        }
+        updateSettings { it.copy(blockRules = it.blockRules.withPrefix(normalized)) }
+        _events.tryEmit(MessagesEvent.Message("已加入号段拦截"))
+        return true
+    }
+
+    fun removeBlockPrefix(raw: String) {
+        updateSettings { it.copy(blockRules = it.blockRules.withoutPrefix(raw)) }
+        _events.tryEmit(MessagesEvent.Message("已移除号段拦截"))
+    }
+
+    fun setBuiltinKeywords(enabled: Boolean) {
+        updateSettings { it.copy(blockRules = it.blockRules.copy(builtinKeywords = enabled)) }
+        _events.tryEmit(MessagesEvent.Message(if (enabled) "已开启内置营销词库" else "已关闭内置营销词库"))
+    }
+
     fun setBlockUnknown(enabled: Boolean) {
         updateSettings { it.copy(blockRules = it.blockRules.copy(blockUnknown = enabled)) }
         _events.tryEmit(MessagesEvent.Message(if (enabled) "已开启陌生号码拦截" else "已关闭陌生号码拦截"))
@@ -571,10 +598,11 @@ class MessagesViewModel(
         _events.tryEmit(MessagesEvent.Message(if (enabled) "已开启服务号拦截" else "已关闭服务号拦截"))
     }
 
-    /** 放行拦截箱中的号码：加入白名单并从黑名单移除。 */
+    /** 恢复拦截箱中的会话：加入白名单并从黑名单移除，同时手动标为正常消息。 */
     fun allowBlocked(address: String) {
         updateSettings { it.copy(blockRules = it.blockRules.allow(address)) }
-        _events.tryEmit(MessagesEvent.Message("已放行该号码"))
+        applyOverrides(_state.value.categoryOverrides.withConversation(address, MessageCategory.MESSAGE))
+        _events.tryEmit(MessagesEvent.Message("已恢复并标记为正常消息"))
     }
 
     // ---------- 页面导航 ----------

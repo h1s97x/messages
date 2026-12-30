@@ -433,6 +433,32 @@ private fun BlockRulesPage(
                     viewModel.setBlockService(it)
                 },
             )
+            RowDivider()
+            SettingSwitchRow(
+                title = "内置营销词库",
+                subtitle = "本地常量匹配代开发票、刷单、荐股等高频营销词，不联网",
+                checked = rules.builtinKeywords,
+                onCheckedChange = {
+                    haptics.tick()
+                    viewModel.setBuiltinKeywords(it)
+                },
+            )
+        }
+
+        SettingsSectionTitle("号段拦截")
+        SettingsCard {
+            RuleInputRow(placeholder = "输入号段前缀，如 1069* 或 +852", onAdd = viewModel::addBlockPrefix)
+            rules.prefixes.forEach { prefix ->
+                RowDivider()
+                RuleEntryRow(label = "$prefix*", onRemove = {
+                    haptics.tick()
+                    viewModel.removeBlockPrefix(prefix)
+                })
+            }
+            if (rules.prefixes.isEmpty()) {
+                RowDivider()
+                SettingsEmptyHint("暂无号段拦截，支持前缀通配，如 1069*、+852")
+            }
         }
 
         SettingsSectionTitle("号码黑名单")

@@ -3,6 +3,7 @@ package com.zenkit.messages.ui.screen
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -67,7 +68,7 @@ fun BlockedScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
                 Text("拦截箱是空的", style = MaterialTheme.typography.titleMedium, color = palette.text)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "命中号码黑名单、关键字、陌生号码或服务号规则的会话会显示在这里，可随时放行。",
+                    "命中号码黑名单、号段、关键字、内置词库、陌生号码或服务号规则的会话会显示在这里，可随时恢复并标记正常。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.muted,
                     textAlign = TextAlign.Center,
@@ -77,7 +78,7 @@ fun BlockedScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
         }
 
         Text(
-            text = "以下会话只是在应用内被过滤，系统短信仍正常接收；点「放行」后恢复显示。",
+            text = "以下会话只是在应用内被过滤，系统短信仍正常接收；点「恢复并标记正常」后恢复显示并标为正常消息。",
             style = MaterialTheme.typography.bodySmall,
             color = palette.muted,
             modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
@@ -155,19 +156,26 @@ private fun BlockedRow(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Text(
                 text = "命中规则：${entry.reason.label}",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 color = palette.danger,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = 8.dp)
                     .clip(MessagesShapes.Pill)
                     .background(palette.dangerSoft)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             )
-            Spacer(Modifier.weight(1f))
             SmallPill(
-                label = "放行",
+                label = "恢复并标记正常",
                 container = palette.accentSoft,
                 content = palette.onAccentSoft,
                 onClick = onAllow,

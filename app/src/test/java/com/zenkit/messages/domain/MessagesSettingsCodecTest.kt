@@ -24,7 +24,9 @@ class MessagesSettingsCodecTest {
             notificationsEnabled = false,
             blockRules = BlockRules(
                 numbers = setOf("13800138000", "10086"),
+                prefixes = setOf("1069", "+852"),
                 keywords = setOf("发票", "带\u001f分隔", "带\n换行", "带\\反斜杠"),
+                builtinKeywords = true,
                 blockUnknown = true,
                 blockService = true,
                 allowed = setOf("13900139000"),
@@ -57,6 +59,31 @@ class MessagesSettingsCodecTest {
             blockRules = BlockRules(keywords = setOf("带\r回车", "结尾\\")),
         )
         assertEquals(settings, MessagesSettingsCodec.decode(MessagesSettingsCodec.encode(settings)))
+    }
+
+    @Test
+    fun legacyKeysWithoutPrefixOrBuiltinFallBackToDefaults() {
+        val legacy = listOf(
+            "splitTabs=1",
+            "swipeDelete=0",
+            "notifications=1",
+            "blockUnknown=1",
+            "blockService=0",
+            "blockNumbers=10086",
+            "blockKeywords=发票",
+            "allowed=13900139000",
+            "autoDays=7",
+            "autoOtp=0",
+            "autoNotifications=1",
+        ).joinToString("\n")
+        val settings = MessagesSettingsCodec.decode(legacy)
+        assertEquals(setOf("10086"), settings.blockRules.numbers)
+        assertEquals(setOf("发票"), settings.blockRules.keywords)
+        assertEquals(setOf("13900139000"), settings.blockRules.allowed)
+        assertEquals(emptySet(), settings.blockRules.prefixes)
+        assertEquals(false, settings.blockRules.builtinKeywords)
+        assertEquals(true, settings.blockRules.blockUnknown)
+        assertEquals(7, settings.autoDelete.byDays)
     }
 
     @Test
