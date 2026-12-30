@@ -39,7 +39,7 @@ class BackupCodecTest {
                 blockService = true,
                 allowed = linkedSetOf("10086"),
             ),
-            autoDelete = AutoDeletePolicy(byDays = 30, deleteOtp = true, deleteNotifications = true),
+            autoDelete = AutoDeletePolicy(byDays = 30, deleteOtp = true, deleteNotifications = true, deleteOtpAfter24h = true),
         )
         val overrides = CategoryOverrides(
             conversations = linkedMapOf("13800138000" to MessageCategory.MESSAGE, "10690001" to MessageCategory.NOTIFICATION),

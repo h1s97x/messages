@@ -195,9 +195,16 @@ class BlockRulesTest {
         assertTrue(notifications.shouldDelete("本月账单", now, MessageCategory.NOTIFICATION, now))
         assertFalse(notifications.shouldDelete("晚上见", now, MessageCategory.MESSAGE, now))
 
+        val otp24h = AutoDeletePolicy(deleteOtpAfter24h = true)
+        assertTrue(otp24h.active)
+        assertFalse(otp24h.shouldDelete("您的验证码是 123456", now - AutoDeletePolicy.DAY_MS + 1, MessageCategory.MESSAGE, now))
+        assertTrue(otp24h.shouldDelete("您的验证码是 123456", now - AutoDeletePolicy.DAY_MS, MessageCategory.MESSAGE, now))
+        assertFalse(otp24h.shouldDelete("晚上一起吃饭", now - 3 * AutoDeletePolicy.DAY_MS, MessageCategory.MESSAGE, now))
+
         assertFalse(AutoDeletePolicy().active)
         assertEquals("未开启", AutoDeletePolicy().summary())
         assertEquals("7 天后删除 · 验证码 · 通知类", AutoDeletePolicy(byDays = 7, deleteOtp = true, deleteNotifications = true).summary())
+        assertEquals("验证码 · 验证码 24 小时", AutoDeletePolicy(deleteOtp = true, deleteOtpAfter24h = true).summary())
     }
 
     @Test

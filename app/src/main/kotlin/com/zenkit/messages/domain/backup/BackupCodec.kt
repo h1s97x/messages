@@ -56,6 +56,7 @@ object BackupCodec {
                     "byDays" to auto.byDays,
                     "deleteOtp" to auto.deleteOtp,
                     "deleteNotifications" to auto.deleteNotifications,
+                    "deleteOtpAfter24h" to auto.deleteOtpAfter24h,
                 ),
             ),
             "overrides" to linkedMapOf(
@@ -137,6 +138,7 @@ object BackupCodec {
                 byDays = (auto?.get("byDays") as? Number)?.toInt()?.takeIf { it > 0 },
                 deleteOtp = auto?.get("deleteOtp") as? Boolean ?: false,
                 deleteNotifications = auto?.get("deleteNotifications") as? Boolean ?: false,
+                deleteOtpAfter24h = auto?.get("deleteOtpAfter24h") as? Boolean ?: false,
             ),
         )
     }

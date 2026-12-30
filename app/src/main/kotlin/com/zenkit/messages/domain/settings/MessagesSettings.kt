@@ -31,6 +31,7 @@ object MessagesSettingsCodec {
             "allowed=${escapeSet(rules.allowed)}",
             "autoDays=${auto.byDays ?: 0}",
             "autoOtp=${bool(auto.deleteOtp)}",
+            "autoOtp24h=${bool(auto.deleteOtpAfter24h)}",
             "autoNotifications=${bool(auto.deleteNotifications)}",
         ).joinToString("\n")
     }
@@ -61,6 +62,7 @@ object MessagesSettingsCodec {
                 byDays = days,
                 deleteOtp = parseBool(map["autoOtp"], false),
                 deleteNotifications = parseBool(map["autoNotifications"], false),
+                deleteOtpAfter24h = parseBool(map["autoOtp24h"], false),
             ),
         )
     }

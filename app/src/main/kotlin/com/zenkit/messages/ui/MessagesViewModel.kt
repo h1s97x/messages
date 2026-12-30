@@ -788,6 +788,11 @@ class MessagesViewModel(
         _events.tryEmit(MessagesEvent.Message(autoDeleteHint(if (enabled) "已开启自动删除验证码短信" else "已关闭自动删除验证码短信")))
     }
 
+    fun setAutoDeleteOtpAfter24h(enabled: Boolean) {
+        updateSettings { it.copy(autoDelete = it.autoDelete.copy(deleteOtpAfter24h = enabled)) }
+        _events.tryEmit(MessagesEvent.Message(autoDeleteHint(if (enabled) "已开启验证码 24 小时后自动删除" else "已关闭验证码 24 小时后自动删除")))
+    }
+
     fun setAutoDeleteNotifications(enabled: Boolean) {
         updateSettings { it.copy(autoDelete = it.autoDelete.copy(deleteNotifications = enabled)) }
         _events.tryEmit(MessagesEvent.Message(autoDeleteHint(if (enabled) "已开启自动删除通知类短信" else "已关闭自动删除通知类短信")))

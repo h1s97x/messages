@@ -385,6 +385,16 @@ private fun AutoDeletePage(
             )
             RowDivider()
             SettingSwitchRow(
+                title = "验证码 24 小时后自动删除",
+                subtitle = "只删除收到超过 24 小时的验证码短信，保留当天验证码",
+                checked = policy.deleteOtpAfter24h,
+                onCheckedChange = {
+                    haptics.tick()
+                    viewModel.setAutoDeleteOtpAfter24h(it)
+                },
+            )
+            RowDivider()
+            SettingSwitchRow(
                 title = "通知类短信",
                 subtitle = "删除被本地规则分类为通知的短信",
                 checked = policy.deleteNotifications,

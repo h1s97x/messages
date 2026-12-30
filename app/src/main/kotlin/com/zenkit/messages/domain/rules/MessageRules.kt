@@ -152,15 +152,17 @@ data class BlockRules(
     }
 }
 
-/** 自动删除规则：按保留天数与按类型（验证码 / 通知类）。 */
+/** 自动删除规则：按保留天数与按类型（验证码 / 24 小时后验证码 / 通知类）。 */
 data class AutoDeletePolicy(
     /** null 表示不按天数删除。 */
     val byDays: Int? = null,
     val deleteOtp: Boolean = false,
     val deleteNotifications: Boolean = false,
+    /** 只删除收到超过 24 小时的验证码短信，保留当天验证码。 */
+    val deleteOtpAfter24h: Boolean = false,
 ) {
     val active: Boolean
-        get() = (byDays != null && byDays > 0) || deleteOtp || deleteNotifications
+        get() = (byDays != null && byDays > 0) || deleteOtp || deleteNotifications || deleteOtpAfter24h
 
     fun shouldDelete(
         body: String,
@@ -170,7 +172,9 @@ data class AutoDeletePolicy(
     ): Boolean {
         val days = byDays
         if (days != null && days > 0 && now - date >= days * DAY_MS) return true
-        if (deleteOtp && VerificationCode.extract(body) != null) return true
+        val hasOtp = (deleteOtp || deleteOtpAfter24h) && VerificationCode.extract(body) != null
+        if (deleteOtp && hasOtp) return true
+        if (deleteOtpAfter24h && hasOtp && now - date >= DAY_MS) return true
         if (deleteNotifications && category == MessageCategory.NOTIFICATION) return true
         return false
     }
@@ -179,6 +183,7 @@ data class AutoDeletePolicy(
         val parts = ArrayList<String>()
         byDays?.takeIf { it > 0 }?.let { parts += "$it 天后删除" }
         if (deleteOtp) parts += "验证码"
+        if (deleteOtpAfter24h) parts += "验证码 24 小时"
         if (deleteNotifications) parts += "通知类"
         return if (parts.isEmpty()) "未开启" else parts.joinToString(" · ")
     }

@@ -31,7 +31,7 @@ class MessagesSettingsCodecTest {
                 blockService = true,
                 allowed = setOf("13900139000"),
             ),
-            autoDelete = AutoDeletePolicy(byDays = 30, deleteOtp = true, deleteNotifications = true),
+            autoDelete = AutoDeletePolicy(byDays = 30, deleteOtp = true, deleteNotifications = true, deleteOtpAfter24h = true),
         )
         val decoded = MessagesSettingsCodec.decode(MessagesSettingsCodec.encode(settings))
         assertEquals(settings, decoded)
@@ -84,6 +84,7 @@ class MessagesSettingsCodecTest {
         assertEquals(false, settings.blockRules.builtinKeywords)
         assertEquals(true, settings.blockRules.blockUnknown)
         assertEquals(7, settings.autoDelete.byDays)
+        assertEquals(false, settings.autoDelete.deleteOtpAfter24h)
     }
 
     @Test
