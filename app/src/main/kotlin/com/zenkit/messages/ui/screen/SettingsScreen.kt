@@ -823,7 +823,7 @@ private fun AboutPage(onBack: () -> Unit) {
     val versionName = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.0.3"
+        }.getOrNull() ?: "0.0.4"
     }
     Column(
         modifier = Modifier
