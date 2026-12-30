@@ -16,7 +16,7 @@ The format is based on Keep a Changelog.
 
 - `:app:testDebugUnitTest`：142 个测试全部通过（27 个文件；新增 `NotificationKindTest`，并在 `MessagesUiStateTest`、`BlockRulesTest`、`MessagesSettingsCodecTest`、`ContactSearchTest` 补充四分类筛选、号段前缀 / 内置词库 / 旧键兼容、历史号码联想与保存到联系人判断断言）。
 - `:app:ktlintCheck`：通过（无代码风格违规）。
-- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，14,014,999 字节（约 13.36 MB）。
+- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，11,117,225 字节（约 10.60 MB）。
 - 按约定仅做代码、单元测试、静态检查与构建，**未启动模拟器 / AVD / 真机实测**；以下均未在设备上核对：通知页筛选胶囊与分类标签、号段 / 内置词库拦截与拦截箱「恢复并标记正常」、联系人变更自动刷新与观察者生命周期、联系人头像照片加载与无权限回退、历史号码联想、保存到联系人跳转与返回刷新、通知静默行为。
 
 ### Known limitations
