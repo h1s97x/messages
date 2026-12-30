@@ -17,6 +17,7 @@ import com.zenkit.messages.data.SmsSendOutcome
 import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.classify.NotificationGrouping
+import com.zenkit.messages.domain.classify.NotificationKind
 import com.zenkit.messages.domain.contacts.ContactGrouping
 import com.zenkit.messages.domain.contacts.RecipientSuggestions
 import com.zenkit.messages.domain.format.ConversationDisplay
@@ -580,6 +581,11 @@ class MessagesViewModel(
 
     fun selectListTab(tab: ListTab) {
         _state.update { it.copy(listTab = tab) }
+    }
+
+    /** 通知页按细分类筛选；null 显示全部通知。 */
+    fun selectNotificationFilter(kind: NotificationKind?) {
+        _state.update { it.copy(notificationFilter = kind) }
     }
 
     fun openSettings() {

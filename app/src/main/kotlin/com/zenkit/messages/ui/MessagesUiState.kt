@@ -2,6 +2,7 @@ package com.zenkit.messages.ui
 
 import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.NotificationGroup
+import com.zenkit.messages.domain.classify.NotificationKind
 import com.zenkit.messages.domain.model.CallLogItem
 import com.zenkit.messages.domain.model.ContactGroupItem
 import com.zenkit.messages.domain.model.ContactItem
@@ -70,6 +71,8 @@ data class MessagesUiState(
     val messageConversations: List<ConversationSummary> = emptyList(),
     /** 分类为「通知」按发送方聚合后的分组（分页展示开启时使用）。 */
     val notificationGroups: List<NotificationGroup> = emptyList(),
+    /** 通知页当前筛选的细分类；null 表示全部。 */
+    val notificationFilter: NotificationKind? = null,
     /** 命中拦截规则的会话。 */
     val blockedEntries: List<BlockedEntry> = emptyList(),
     val query: String = "",
@@ -110,6 +113,8 @@ data class MessagesUiState(
     val unreadCount: Int get() = conversations.count { it.unreadCount > 0 }
     val messageUnreadCount: Int get() = messageConversations.count { it.unreadCount > 0 }
     val notificationUnreadCount: Int get() = notificationGroups.sumOf { it.unreadCount }
+    val visibleNotificationGroups: List<NotificationGroup>
+        get() = notificationFilter?.let { kind -> notificationGroups.filter { it.kind == kind } } ?: notificationGroups
     val queryActive: Boolean get() = query.isNotBlank()
 }
 

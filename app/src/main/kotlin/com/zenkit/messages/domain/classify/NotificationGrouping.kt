@@ -10,6 +10,7 @@ data class NotificationGroup(
     val latest: ConversationSummary,
     val messageCount: Int,
     val unreadCount: Int,
+    val kind: NotificationKind = NotificationKind.OTHER,
 )
 
 object NotificationGrouping {
@@ -29,6 +30,7 @@ object NotificationGrouping {
                 latest = latest,
                 messageCount = list.sumOf { it.messageCount.coerceAtLeast(1) },
                 unreadCount = list.sumOf { it.unreadCount },
+                kind = NotificationClassifier.classify(latest.snippet),
             )
         }.sortedWith(compareByDescending<NotificationGroup> { it.latest.date }.thenBy { it.address })
     }

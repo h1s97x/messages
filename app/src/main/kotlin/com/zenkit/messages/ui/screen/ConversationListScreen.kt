@@ -29,6 +29,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -92,6 +94,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.messages.domain.classify.NotificationGroup
+import com.zenkit.messages.domain.classify.NotificationKind
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
@@ -344,7 +347,30 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                                     contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
                                 ) {
                                     if (showNotificationGroups) {
-                                        val groups = state.notificationGroups
+                                        item(key = "notification-filters") {
+                                            NotificationFilterRow(
+                                                groups = state.notificationGroups,
+                                                selected = state.notificationFilter,
+                                                onSelect = { kind ->
+                                                    haptics.tick()
+                                                    viewModel.selectNotificationFilter(kind)
+                                                },
+                                            )
+                                        }
+                                        val groups = state.visibleNotificationGroups
+                                        if (groups.isEmpty()) {
+                                            item(key = "notification-filter-empty") {
+                                                Text(
+                                                    text = "该分类暂无通知",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = palette.muted,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 20.dp, vertical = 40.dp),
+                                                )
+                                            }
+                                        }
                                         itemsIndexed(
                                             items = groups,
                                             key = { _, group -> "ng-${group.address}-${group.latest.threadId ?: group.latest.date}" },
@@ -1065,6 +1091,71 @@ private fun SwipeableConversationRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun NotificationFilterRow(
+    groups: List<NotificationGroup>,
+    selected: NotificationKind?,
+    onSelect: (NotificationKind?) -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NotificationFilterChip(
+            label = "全部 ${groups.size}",
+            selected = selected == null,
+            palette = palette,
+            onClick = { onSelect(null) },
+        )
+        NotificationKind.entries.forEach { kind ->
+            val count = groups.count { it.kind == kind }
+            NotificationFilterChip(
+                label = "${kind.label} $count",
+                selected = selected == kind,
+                palette = palette,
+                onClick = {
+                    onSelect(kind)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotificationFilterChip(
+    label: String,
+    selected: Boolean,
+    palette: com.zenkit.messages.ui.theme.MessagesPalette,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .pressScale(interaction, pressedScale = 0.95f)
+            .clip(MessagesShapes.Pill)
+            .background(if (selected) palette.accent else palette.surface)
+            .border(1.dp, if (selected) palette.accent else palette.hairline, MessagesShapes.Pill)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+            color = if (selected) palette.onAccent else palette.text,
+            maxLines = 1,
+        )
+    }
+}
+
 private fun NotificationGroupRow(
     group: NotificationGroup,
     timeLabel: String,
@@ -1162,6 +1253,20 @@ private fun NotificationGroupRow(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(MessagesShapes.Pill)
+                        .background(palette.accentSoft)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = group.kind.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = palette.onAccentSoft,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
                         .clip(MessagesShapes.Pill)

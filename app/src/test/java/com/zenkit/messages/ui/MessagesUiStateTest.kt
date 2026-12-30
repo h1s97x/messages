@@ -1,6 +1,7 @@
 package com.zenkit.messages.ui
 
 import com.zenkit.messages.domain.classify.NotificationGroup
+import com.zenkit.messages.domain.classify.NotificationKind
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SmsDirection
@@ -73,6 +74,35 @@ class MessagesUiStateTest {
         assertEquals(4, state.notificationUnreadCount)
         assertTrue(state.queryActive)
         assertFalse(MessagesUiState(query = "   ").queryActive)
+    }
+
+    @Test
+    fun notificationFilterNarrowsVisibleGroupsButKeepsUnreadTotal() {
+        val otp = NotificationGroup(
+            address = "10086",
+            senderName = "中国移动",
+            latest = conversation("10086", unread = 1),
+            messageCount = 1,
+            unreadCount = 2,
+            kind = NotificationKind.OTP,
+        )
+        val promotion = NotificationGroup(
+            address = "10010",
+            senderName = "中国联通",
+            latest = conversation("10010", unread = 1),
+            messageCount = 1,
+            unreadCount = 3,
+            kind = NotificationKind.PROMOTION,
+        )
+        val all = MessagesUiState(notificationGroups = listOf(otp, promotion))
+        assertEquals(listOf(otp, promotion), all.visibleNotificationGroups)
+        assertEquals(5, all.notificationUnreadCount)
+
+        val filtered = all.copy(notificationFilter = NotificationKind.OTP)
+        assertEquals(listOf(otp), filtered.visibleNotificationGroups)
+        assertEquals(5, filtered.notificationUnreadCount)
+
+        assertTrue(filtered.copy(notificationFilter = NotificationKind.TRANSACTION).visibleNotificationGroups.isEmpty())
     }
 
     @Test
