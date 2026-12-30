@@ -137,6 +137,16 @@ fun MessagesApp(viewModel: MessagesViewModel) {
     ) { _ ->
         viewModel.onResume()
     }
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) viewModel.exportBackup(uri, context.contentResolver)
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importBackup(uri, context.contentResolver)
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -175,6 +185,19 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                     runCatching { context.startActivity(intent) }.onFailure {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar("无法打开联系人编辑页面")
+                    }
+                }
+                is MessagesEvent.RequestExportBackup -> {
+                    runCatching { exportBackupLauncher.launch(event.suggestedName) }.onFailure {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("无法打开文件保存页面")
+                    }
+                }
+                MessagesEvent.RequestImportBackup -> {
+                    val mimeTypes = arrayOf("application/json", "text/plain", "application/octet-stream")
+                    runCatching { importBackupLauncher.launch(mimeTypes) }.onFailure {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("无法打开文件选择页面")
                     }
                 }
             }

@@ -63,7 +63,7 @@ import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
 import java.time.ZoneId
 
-private enum class SettingsPage { MAIN, AUTO_DELETE, BLOCK_RULES, SCHEDULED, ABOUT }
+private enum class SettingsPage { MAIN, AUTO_DELETE, BLOCK_RULES, SCHEDULED, BACKUP, ABOUT }
 
 @Composable
 fun SettingsScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
@@ -78,6 +78,7 @@ fun SettingsScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
             onOpenAutoDelete = { page = SettingsPage.AUTO_DELETE },
             onOpenBlockRules = { page = SettingsPage.BLOCK_RULES },
             onOpenScheduled = { page = SettingsPage.SCHEDULED },
+            onOpenBackup = { page = SettingsPage.BACKUP },
             onOpenAbout = { page = SettingsPage.ABOUT },
         )
 
@@ -100,6 +101,12 @@ fun SettingsScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
             onBack = { page = SettingsPage.MAIN },
         )
 
+        SettingsPage.BACKUP -> BackupPage(
+            state = state,
+            viewModel = viewModel,
+            onBack = { page = SettingsPage.MAIN },
+        )
+
         SettingsPage.ABOUT -> AboutPage(onBack = { page = SettingsPage.MAIN })
     }
 }
@@ -111,6 +118,7 @@ private fun SettingsMain(
     onOpenAutoDelete: () -> Unit,
     onOpenBlockRules: () -> Unit,
     onOpenScheduled: () -> Unit,
+    onOpenBackup: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
@@ -205,6 +213,18 @@ private fun SettingsMain(
                 onClick = {
                     haptics.tick()
                     onOpenScheduled()
+                },
+            )
+        }
+
+        SettingsSectionTitle("备份与恢复")
+        SettingsCard {
+            SettingLinkRow(
+                title = "本地备份与恢复",
+                subtitle = "导出或导入设置、拦截规则、分类、置顶、定时短信与短信",
+                onClick = {
+                    haptics.tick()
+                    onOpenBackup()
                 },
             )
         }
@@ -715,6 +735,84 @@ private fun ScheduledMessageRow(
             content = palette.danger,
             onClick = onCancel,
         )
+    }
+}
+
+@Composable
+private fun BackupPage(
+    state: MessagesUiState,
+    viewModel: MessagesViewModel,
+    onBack: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 40.dp),
+    ) {
+        ZenTopBar(title = "本地备份与恢复", subtitle = "只在本地读写你选择的文件，不联网、不上传", onBack = onBack)
+
+        SettingsNote(
+            "备份文件为 JSON 文本，包含应用设置、拦截规则、分类纠正、置顶会话、定时短信与最近最多 5000 条短信。" +
+                "文件保存位置由系统文件选择器决定；导入会覆盖当前设置与规则，并按去重结果补回系统短信库中缺少的短信。",
+        )
+
+        SettingsSectionTitle("导出备份")
+        SettingsCard {
+            SettingActionRow(
+                title = "导出到文件",
+                subtitle = "通过系统文件选择器选择保存位置，生成 JSON 备份文件",
+                actionLabel = "导出",
+                actionEnabled = true,
+                onClick = {
+                    haptics.tick()
+                    viewModel.requestExportBackup()
+                },
+            )
+        }
+
+        SettingsSectionTitle("导入备份")
+        SettingsCard {
+            SettingActionRow(
+                title = "从文件恢复",
+                subtitle = if (state.isDefaultSms) {
+                    "覆盖设置、规则与定时短信，并补回系统中尚不存在的备份短信"
+                } else {
+                    "覆盖设置、规则与定时短信；短信正文需设为默认短信应用后才能写回"
+                },
+                actionLabel = "导入",
+                actionEnabled = true,
+                onClick = {
+                    haptics.tick()
+                    viewModel.requestImportBackup()
+                },
+            )
+            if (!state.isDefaultSms) {
+                RowDivider()
+                Text(
+                    text = "当前未设为默认短信应用，导入时会跳过短信正文，其余配置仍会恢复。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.danger,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        SettingsSectionTitle("说明")
+        SettingsCard {
+            Text(
+                text = "• 备份最多包含最近 5000 条短信，更早的短信不会写入备份文件。\n" +
+                    "• 导入时按号码、时间、方向与正文去重，重复导入不会产生重复短信。\n" +
+                    "• 文件读取或保存被取消时不会改动任何数据。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.muted,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
     }
 }
 

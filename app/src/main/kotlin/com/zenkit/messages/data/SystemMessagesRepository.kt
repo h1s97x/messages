@@ -77,6 +77,17 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
         return rows.map(SmsAssembler::assemble)
     }
 
+    override fun exportMessages(limit: Int): List<SmsMessage> {
+        if (limit <= 0) return emptyList()
+        val rows = queryRows(
+            selection = "${Telephony.Sms.TYPE}!=?",
+            selectionArgs = arrayOf(SmsAssembler.TYPE_DRAFT.toString()),
+            sortOrder = "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC",
+            limit = limit,
+        )
+        return rows.map(SmsAssembler::assemble)
+    }
+
     override fun searchMessages(query: String, limit: Int, offset: Int): List<MessageSearchHit> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
@@ -569,6 +580,7 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
         selection: String?,
         selectionArgs: Array<String>?,
         sortOrder: String?,
+        limit: Int? = null,
     ): List<RawSmsRow> {
         val rows = ArrayList<RawSmsRow>()
         resolver.query(
@@ -579,6 +591,7 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
             sortOrder,
         )?.use { c ->
             while (c.moveToNext()) {
+                if (limit != null && rows.size >= limit) break
                 rows += readRow(c)
             }
         }

@@ -34,6 +34,12 @@ interface MessagesRepository {
     fun searchMessages(query: String, limit: Int = 50, offset: Int = 0): List<MessageSearchHit>
 
     /**
+     * 导出最近 [limit] 条非草稿短信用于本地备份，按时间倒序；需要 READ_SMS。
+     * 只读取前 [limit] 条，避免一次性加载全部历史短信导致内存占用过高。
+     */
+    fun exportMessages(limit: Int): List<SmsMessage>
+
+    /**
      * 发送短信；需要 SEND_SMS。
      * [clientToken] 非空时为每条分条附带发送结果回执（广播携带 token）。
      * [subscriptionId] 非空时使用指定 SIM 卡发送，否则使用系统默认。

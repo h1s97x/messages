@@ -2,6 +2,7 @@ package com.zenkit.messages.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
@@ -23,6 +24,9 @@ import com.zenkit.messages.data.ScheduledSendScheduler
 import com.zenkit.messages.data.ScheduledSendStore
 import com.zenkit.messages.data.SentOverlayCodec
 import com.zenkit.messages.data.SmsSendOutcome
+import com.zenkit.messages.domain.backup.BackupCodec
+import com.zenkit.messages.domain.backup.BackupData
+import com.zenkit.messages.domain.backup.BackupImportRules
 import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.classify.NotificationGrouping
@@ -65,8 +69,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
+
+private data class BackupMessageRestore(
+    val restored: Int,
+    val duplicates: Int,
+    val failed: Int,
+    val skippedNoDefault: Int = 0,
+)
+
+private data class BackupImportSummary(
+    val settings: MessagesSettings,
+    val overrides: CategoryOverrides,
+    val pinnedKeys: LinkedHashSet<String>,
+    val scheduled: List<ScheduledMessage>,
+    val restore: BackupMessageRestore,
+    val expiredScheduled: Int,
+)
 
 class MessagesViewModel(
     private val repository: MessagesRepository,
@@ -569,6 +591,145 @@ class MessagesViewModel(
             }
             autoDeleteRunning = false
         }
+    }
+
+    // ---------- 备份与恢复 ----------
+
+    fun requestExportBackup() {
+        val stamp = LocalDateTime.now().format(BACKUP_NAME_FORMAT)
+        _events.tryEmit(MessagesEvent.RequestExportBackup("messages-backup-$stamp.json"))
+    }
+
+    fun requestImportBackup() {
+        _events.tryEmit(MessagesEvent.RequestImportBackup)
+    }
+
+    fun exportBackup(uri: Uri, resolver: ContentResolver) {
+        val overrides = _state.value.categoryOverrides
+        val pinned = pinnedKeys.toList()
+        viewModelScope.launch {
+            val result = io {
+                val messages = repository.exportMessages(BackupCodec.MAX_MESSAGES)
+                val data = BackupData(
+                    exportedAt = System.currentTimeMillis(),
+                    settings = rulesStore.load(),
+                    overrides = overrides,
+                    pinnedKeys = pinned,
+                    scheduledMessages = scheduledStore.load(),
+                    messages = messages,
+                )
+                val bytes = BackupCodec.encode(data).toByteArray(Charsets.UTF_8)
+                val stream = resolver.openOutputStream(uri) ?: throw IllegalStateException("无法写入备份文件")
+                stream.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                }
+                messages.size to bytes.size
+            }
+            result.onSuccess { (count, size) ->
+                _events.tryEmit(MessagesEvent.Message("已导出备份：设置与 $count 条短信（${size / 1024} KB）"))
+            }.onFailure {
+                _events.tryEmit(MessagesEvent.Message("导出备份失败，请检查存储位置是否可用"))
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri, resolver: ContentResolver) {
+        viewModelScope.launch {
+            val result = io {
+                val raw = resolver.openInputStream(uri)?.use { input ->
+                    val bytes = input.readBytes()
+                    if (bytes.size > BackupCodec.MAX_BYTES) {
+                        throw IllegalArgumentException("备份文件过大（上限 20 MB）")
+                    }
+                    bytes.toString(Charsets.UTF_8)
+                } ?: throw IllegalArgumentException("无法读取备份文件")
+                val data = BackupCodec.decode(raw)
+                val restore = if (MessagesPermissions.isDefaultSmsApp(appContext)) {
+                    restoreBackupMessages(data.messages)
+                } else {
+                    BackupMessageRestore(restored = 0, duplicates = 0, failed = 0, skippedNoDefault = data.messages.size)
+                }
+                val now = System.currentTimeMillis()
+                val upcoming = ScheduledSendRules.upcoming(data.scheduledMessages, now)
+                    .take(ScheduledSendRules.MAX_PENDING)
+                val expiredScheduled = data.scheduledMessages.size - upcoming.size
+                val newPinned = LinkedHashSet<String>()
+                data.pinnedKeys.forEach { key ->
+                    val normalized = ConversationOrder.key(key)
+                    if (normalized.isNotEmpty()) newPinned += normalized
+                }
+                rulesStore.save(data.settings)
+                prefs.edit()
+                    .putStringSet(LocalRulesStore.KEY_CATEGORY_OVERRIDES, HashSet(data.overrides.encode()))
+                    .putStringSet(KEY_PINNED, HashSet(newPinned))
+                    .apply()
+                scheduledStore.load().forEach { ScheduledSendScheduler.cancel(appContext, it.id) }
+                scheduledStore.save(upcoming)
+                runCatching { ScheduledSendScheduler.rescheduleAll(appContext) }
+                BackupImportSummary(
+                    settings = data.settings,
+                    overrides = data.overrides,
+                    pinnedKeys = newPinned,
+                    scheduled = upcoming,
+                    restore = restore,
+                    expiredScheduled = expiredScheduled,
+                )
+            }
+            result.onSuccess { summary ->
+                pinnedKeys.clear()
+                pinnedKeys.addAll(summary.pinnedKeys)
+                _state.update {
+                    it.copy(
+                        settings = summary.settings,
+                        categoryOverrides = summary.overrides,
+                        pinnedKeys = pinnedKeys.toSet(),
+                        scheduledMessages = summary.scheduled,
+                    ).withDisplayed()
+                }
+                loadConversations(showLoading = false)
+                restartSearchIfActive()
+                val currentChat = _state.value.chat
+                if (currentChat != null && !currentChat.isNew) refreshChat(showLoading = false)
+                _events.tryEmit(
+                    MessagesEvent.Message(
+                        BackupImportRules.summary(
+                            restored = summary.restore.restored,
+                            duplicates = summary.restore.duplicates,
+                            failed = summary.restore.failed,
+                            skippedNoDefault = summary.restore.skippedNoDefault,
+                            expiredScheduled = summary.expiredScheduled,
+                        ),
+                    ),
+                )
+            }.onFailure { e ->
+                val text = when (e) {
+                    is IllegalArgumentException -> e.message ?: "备份文件格式不正确"
+                    is MessageWriteException -> e.message ?: "导入备份失败"
+                    else -> "导入备份失败，请检查文件是否可读取"
+                }
+                _events.tryEmit(MessagesEvent.Message(text))
+            }
+        }
+    }
+
+    private fun restoreBackupMessages(messages: List<SmsMessage>): BackupMessageRestore {
+        if (messages.isEmpty()) return BackupMessageRestore(restored = 0, duplicates = 0, failed = 0)
+        val existing = repository.exportMessages(BackupCodec.MAX_MESSAGES)
+        val missing = BackupImportRules.missingMessages(messages, existing)
+        val duplicates = messages.size - missing.size
+        var restored = 0
+        var failed = 0
+        for (message in missing) {
+            runCatching {
+                repository.restoreMessage(message.address, message.body, message.date, message.direction, message.read)
+            }.onSuccess {
+                restored++
+            }.onFailure {
+                failed++
+            }
+        }
+        return BackupMessageRestore(restored = restored, duplicates = duplicates, failed = failed)
     }
 
     // ---------- 设置 ----------
@@ -1881,6 +2042,7 @@ class MessagesViewModel(
         private const val RECENT_RECIPIENT_LIMIT = 5
         private const val CALL_LOG_LIMIT = 200
         private const val MAX_TRASH = 500
+        private val BACKUP_NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 
         fun factory(repository: MessagesRepository, appContext: Context): ViewModelProvider.Factory = viewModelFactory {
             initializer {
