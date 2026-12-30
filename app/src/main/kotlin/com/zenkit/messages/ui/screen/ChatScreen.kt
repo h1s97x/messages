@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.messages.domain.chat.QuickReplies
+import com.zenkit.messages.domain.contacts.RecipientSuggestions
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.model.ConversationSummary
@@ -104,6 +105,7 @@ import java.time.ZoneId
 fun ChatScreen(
     chat: ChatUiState,
     recentRecipients: List<ConversationSummary>,
+    recipientHistory: List<ConversationSummary>,
     simOptions: List<SimOption>,
     selectedSimId: Int?,
     viewModel: MessagesViewModel,
@@ -114,6 +116,13 @@ fun ChatScreen(
     val listState = rememberLazyListState()
 
     val recipients = remember(chat.address) { SmsRules.recipients(chat.address) }
+    val historyRecipients = remember(chat.isNew, chat.address, recipientHistory) {
+        if (!chat.isNew || chat.address.isBlank()) {
+            emptyList()
+        } else {
+            RecipientSuggestions.matching(recipientHistory, chat.address)
+        }
+    }
     val headerTitle = when {
         chat.isNew && recipients.isEmpty() -> "新短信"
         chat.isNew && recipients.size > 1 -> "新短信（${recipients.size} 个收件人）"
@@ -287,6 +296,22 @@ fun ChatScreen(
                     recentRecipients.forEach { item ->
                         SuggestionChip(
                             label = ConversationDisplay.title(item.address, item.contactName),
+                            onClick = { viewModel.pickRecipient(item.address, item.contactName) },
+                        )
+                    }
+                }
+            }
+            if (chat.isNew && chat.address.isNotBlank() && historyRecipients.isNotEmpty()) {
+                SuggestionRow(label = "历史号码") {
+                    historyRecipients.forEach { item ->
+                        val name = item.contactName?.takeIf { it.isNotBlank() }
+                        val label = if (name != null) {
+                            "$name ${PhoneNumber.display(item.address)}"
+                        } else {
+                            PhoneNumber.display(item.address)
+                        }
+                        SuggestionChip(
+                            label = label,
                             onClick = { viewModel.pickRecipient(item.address, item.contactName) },
                         )
                     }

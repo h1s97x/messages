@@ -169,9 +169,11 @@ class MessagesUiStateTest {
             MessagesEvent.RequestPermission,
             MessagesEvent.RequestPermissions(listOf("android.permission.READ_SMS")),
             MessagesEvent.RequestDefaultSms,
+            MessagesEvent.SaveToContacts("13800138000"),
         )
         assertEquals(MessagesEvent.Message("已保存"), events[0])
-        assertEquals(4, events.distinct().size)
+        assertEquals(MessagesEvent.SaveToContacts("13800138000"), events[4])
+        assertEquals(5, events.distinct().size)
 
         val state = MessagesUiState(
             searchHits = listOf(MessageSearchHit(message(1L), "张三")),

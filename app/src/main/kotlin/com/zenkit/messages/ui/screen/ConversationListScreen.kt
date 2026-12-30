@@ -1156,6 +1156,7 @@ private fun NotificationFilterChip(
     }
 }
 
+@Composable
 private fun NotificationGroupRow(
     group: NotificationGroup,
     timeLabel: String,
@@ -1205,7 +1206,7 @@ private fun NotificationGroupRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ConversationAvatar(title = title, size = 46.dp)
+        ConversationAvatar(title = title, size = 46.dp, address = group.address)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1358,7 +1359,7 @@ private fun ConversationRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ConversationAvatar(title = title, size = 46.dp)
+        ConversationAvatar(title = title, size = 46.dp, address = conversation.address)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1471,7 +1472,7 @@ private fun MessageHitRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ConversationAvatar(title = title, size = 28.dp)
+            ConversationAvatar(title = title, size = 28.dp, address = message.address)
             Spacer(Modifier.width(8.dp))
             Text(
                 text = title,

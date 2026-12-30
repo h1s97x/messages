@@ -3,12 +3,19 @@ package com.zenkit.messages.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.database.ContentObserver
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.CallLog
+import android.provider.ContactsContract
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.zenkit.messages.data.ContactPhotoCache
 import com.zenkit.messages.data.LocalRulesStore
 import com.zenkit.messages.data.MessageWriteException
 import com.zenkit.messages.data.MessagesRepository
@@ -18,6 +25,7 @@ import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.classify.NotificationGrouping
 import com.zenkit.messages.domain.classify.NotificationKind
+import com.zenkit.messages.domain.contacts.ContactActions
 import com.zenkit.messages.domain.contacts.ContactGrouping
 import com.zenkit.messages.domain.contacts.RecipientSuggestions
 import com.zenkit.messages.domain.format.ConversationDisplay
@@ -71,6 +79,14 @@ class MessagesViewModel(
     private var loadJob: Job? = null
     private var chatJob: Job? = null
     private var searchJob: Job? = null
+    private var contactsRefreshJob: Job? = null
+    private var contactsPermissionGranted: Boolean? = null
+
+    private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            scheduleContactsRefresh()
+        }
+    }
     private var searchOffset = 0
     private var autoDeleteRunning = false
 
@@ -109,6 +125,8 @@ class MessagesViewModel(
                 trash = trash,
             )
         }
+        contactsPermissionGranted = MessagesPermissions.hasContacts(appContext)
+        registerContactsObserver()
         viewModelScope.launch {
             SmsRefreshBus.events.collect {
                 if (_state.value.permission == PermissionUiState.GRANTED) {
@@ -142,6 +160,7 @@ class MessagesViewModel(
     /** 每次回到前台调用：同步权限状态与默认短信角色，并按需刷新列表/会话。 */
     fun onResume() {
         val defaultSms = MessagesPermissions.isDefaultSmsApp(appContext)
+        syncContactsPermission()
         if (MessagesPermissions.hasCore(appContext)) {
             val wasGranted = _state.value.permission == PermissionUiState.GRANTED
             _state.update { it.copy(permission = PermissionUiState.GRANTED, isDefaultSms = defaultSms) }
@@ -166,6 +185,78 @@ class MessagesViewModel(
         }
     }
 
+    override fun onCleared() {
+        contactsRefreshJob?.cancel()
+        runCatching { appContext.contentResolver.unregisterContentObserver(contactsObserver) }
+        super.onCleared()
+    }
+
+    private fun registerContactsObserver() {
+        val resolver = appContext.contentResolver
+        listOf(
+            ContactsContract.Contacts.CONTENT_URI,
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            CallLog.Calls.CONTENT_URI,
+        ).forEach { uri ->
+            runCatching { resolver.registerContentObserver(uri, true, contactsObserver) }
+        }
+    }
+
+    /** 联系人权限状态变化后清空缓存并重置选择器缓存标记。 */
+    private fun syncContactsPermission() {
+        val granted = MessagesPermissions.hasContacts(appContext)
+        val previous = contactsPermissionGranted
+        contactsPermissionGranted = granted
+        if (previous != null && previous != granted) {
+            repository.invalidateContactCache()
+            ContactPhotoCache.invalidate()
+            _state.update { it.copy(contactsLoaded = false, callsLoaded = false, groupsLoaded = false) }
+        }
+    }
+
+    /** 通讯录 / 通话记录变更后防抖刷新，避免批量写入时频繁重载。 */
+    private fun scheduleContactsRefresh() {
+        if (_state.value.permission != PermissionUiState.GRANTED) return
+        contactsRefreshJob?.cancel()
+        contactsRefreshJob = viewModelScope.launch {
+            delay(CONTACTS_REFRESH_DEBOUNCE_MS)
+            repository.invalidateContactCache()
+            ContactPhotoCache.invalidate()
+            val st = _state.value
+            val hasContacts = MessagesPermissions.hasContacts(appContext)
+            val hasCallLog = MessagesPermissions.hasCallLog(appContext)
+            _state.update { it.copy(contactsLoaded = false, callsLoaded = false, groupsLoaded = false) }
+            if (st.contactPickerOpen) {
+                when (st.contactTab) {
+                    ContactPickerTab.CALLS -> if (hasCallLog) loadCallsIfNeeded()
+                    ContactPickerTab.GROUPS -> if (hasContacts) loadGroupsIfNeeded()
+                    ContactPickerTab.CONTACTS -> if (hasContacts) loadContactsIfNeeded()
+                }
+            }
+            if (hasContacts) {
+                loadConversations(showLoading = false)
+                val chat = _state.value.chat
+                if (chat != null && !chat.isNew) {
+                    val resolved = io { repository.resolveContactName(chat.address) }
+                    if (resolved.isSuccess) {
+                        val name = resolved.getOrNull()
+                        _state.update { cur ->
+                            val currentChat = cur.chat ?: return@update cur
+                            if (currentChat.isNew ||
+                                SentOverlay.addressKey(currentChat.address) != SentOverlay.addressKey(chat.address)
+                            ) {
+                                cur
+                            } else {
+                                cur.copy(chat = currentChat.copy(contactName = name))
+                            }
+                        }
+                    }
+                }
+                restartSearchIfActive()
+            }
+        }
+    }
+
     fun requestPermission() {
         _events.tryEmit(MessagesEvent.RequestPermission)
     }
@@ -184,6 +275,7 @@ class MessagesViewModel(
     fun onPermissionResult() {
         prefs.edit().putBoolean(KEY_PERMISSION_REQUESTED, true).apply()
         val defaultSms = MessagesPermissions.isDefaultSmsApp(appContext)
+        syncContactsPermission()
         if (MessagesPermissions.hasCore(appContext)) {
             val wasGranted = _state.value.permission == PermissionUiState.GRANTED
             _state.update { it.copy(permission = PermissionUiState.GRANTED, isDefaultSms = defaultSms) }
@@ -1488,6 +1580,32 @@ class MessagesViewModel(
     /** 当前长按的会话是否已置顶。 */
     fun isPinned(address: String): Boolean = ConversationOrder.key(address) in pinnedKeys
 
+    /** 长按陌生号码：打开系统联系人编辑页面并预填号码。 */
+    fun requestSaveContact() {
+        val target = _state.value.actionSheet ?: return
+        val address: String
+        val contactName: String?
+        when (target) {
+            is LongPressTarget.Conversation -> {
+                address = target.conversation.address
+                contactName = target.conversation.contactName
+            }
+            is LongPressTarget.MessageItem -> {
+                address = target.message.address
+                val chat = _state.value.chat
+                contactName = chat
+                    ?.takeIf { !it.isNew && SentOverlay.addressKey(it.address) == SentOverlay.addressKey(address) }
+                    ?.contactName
+            }
+        }
+        _state.update { it.copy(actionSheet = null) }
+        if (!ContactActions.canSaveToContacts(address, contactName)) {
+            _events.tryEmit(MessagesEvent.Message("该号码无需保存到联系人"))
+            return
+        }
+        _events.tryEmit(MessagesEvent.SaveToContacts(address.trim()))
+    }
+
     fun requestDeleteActionSheetTarget() {
         val target = _state.value.actionSheet ?: return
         _state.update { st ->
@@ -1702,6 +1820,7 @@ class MessagesViewModel(
         private const val KEY_SIM = "selected_subscription_id"
         private const val KEY_DRAFT_PREFIX = "draft_"
         private const val SEARCH_DEBOUNCE_MS = 250L
+        private const val CONTACTS_REFRESH_DEBOUNCE_MS = 350L
         private const val SEARCH_LIMIT = 50
         private const val RECENT_RECIPIENT_LIMIT = 5
         private const val CALL_LOG_LIMIT = 200

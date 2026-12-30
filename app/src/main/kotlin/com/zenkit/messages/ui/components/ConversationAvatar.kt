@@ -1,19 +1,30 @@
 package com.zenkit.messages.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import com.zenkit.messages.data.ContactPhotoCache
 import com.zenkit.messages.domain.format.ConversationDisplay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 会话头像底色：按标题稳定取色，同一会话颜色保持一致。 */
 private val AVATAR_COLORS = listOf(
@@ -36,12 +47,33 @@ private fun avatarColor(key: String): Color {
     return AVATAR_COLORS[index]
 }
 
+/**
+ * 会话头像：有号码且通讯录中存在头像照片时优先展示照片，否则回退到稳定底色的首字母。
+ * [address] 为空（如联系人群组）或未授权 READ_CONTACTS 时自动走首字母。
+ */
 @Composable
 fun ConversationAvatar(
     title: String,
     size: Dp,
     modifier: Modifier = Modifier,
+    address: String? = null,
 ) {
+    val context = LocalContext.current
+    val revision by ContactPhotoCache.revision.collectAsState()
+    val photo by produceState<android.graphics.Bitmap?>(
+        initialValue = address?.let { ContactPhotoCache.peek(it) },
+        address,
+        revision,
+    ) {
+        val target = address
+        if (target.isNullOrBlank()) {
+            value = null
+            return@produceState
+        }
+        value = ContactPhotoCache.peek(target) ?: withContext(Dispatchers.IO) {
+            ContactPhotoCache.load(context, target, (size.value * 2).toInt().coerceIn(64, 256))
+        }
+    }
     val initials = ConversationDisplay.initials(title)
     val color = if (title.isBlank()) AVATAR_COLORS[0] else avatarColor(title)
     Box(
@@ -51,12 +83,22 @@ fun ConversationAvatar(
             .background(color),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = initials,
-            color = Color.White,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = (size.value * if (initials.length > 1) 0.30f else 0.38f).sp,
-            maxLines = 1,
-        )
+        val bitmap = photo
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = initials,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = (size.value * if (initials.length > 1) 0.30f else 0.38f).sp,
+                maxLines = 1,
+            )
+        }
     }
 }

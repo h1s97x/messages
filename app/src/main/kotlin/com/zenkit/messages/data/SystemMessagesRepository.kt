@@ -317,6 +317,10 @@ class SystemMessagesRepository(context: Context) : MessagesRepository {
         return name
     }
 
+    override fun invalidateContactCache() {
+        synchronized(contactCache) { contactCache.clear() }
+    }
+
     override fun loadContacts(): List<ContactItem> {
         if (!hasContactsPermission()) return emptyList()
         val withSortKey = runCatching { queryContacts(includeSortKey = true) }.getOrNull()

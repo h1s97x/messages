@@ -1,5 +1,7 @@
 package com.zenkit.messages.ui
 
+import android.content.Intent
+import android.provider.ContactsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,6 +62,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zenkit.messages.domain.classify.MessageCategory
+import com.zenkit.messages.domain.contacts.ContactActions
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.sms.VerificationCode
 import com.zenkit.messages.permissions.MessagesPermissions
@@ -160,6 +163,20 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                         }
                     }
                 }
+                is MessagesEvent.SaveToContacts -> {
+                    val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                        type = ContactsContract.RawContacts.CONTENT_TYPE
+                        putExtra(ContactsContract.Intents.Insert.PHONE, event.address)
+                        putExtra(
+                            ContactsContract.Intents.Insert.PHONE_TYPE,
+                            ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE,
+                        )
+                    }
+                    runCatching { context.startActivity(intent) }.onFailure {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("无法打开联系人编辑页面")
+                    }
+                }
             }
         }
     }
@@ -234,6 +251,7 @@ fun MessagesApp(viewModel: MessagesViewModel) {
                             ChatScreen(
                                 chat = it,
                                 recentRecipients = state.recentRecipients,
+                                recipientHistory = state.conversations,
                                 simOptions = state.simOptions,
                                 selectedSimId = state.selectedSimId,
                                 viewModel = viewModel,
@@ -270,10 +288,23 @@ fun MessagesApp(viewModel: MessagesViewModel) {
         }
     }
 
+    val messageContactName = state.chat?.takeIf { !it.isNew }?.contactName
+    val canSaveContact = when (val target = state.actionSheet) {
+        is LongPressTarget.Conversation -> ContactActions.canSaveToContacts(
+            target.conversation.address,
+            target.conversation.contactName,
+        )
+        is LongPressTarget.MessageItem -> ContactActions.canSaveToContacts(
+            target.message.address,
+            messageContactName,
+        )
+        null -> false
+    }
     ActionSheetHost(
         target = state.actionSheet,
         pinned = (state.actionSheet as? LongPressTarget.Conversation)
             ?.let { viewModel.isPinned(it.conversation.address) } ?: false,
+        canSaveContact = canSaveContact,
         categoryLabelFor = { target ->
             val overrides = state.categoryOverrides
             val category = when (target) {
@@ -305,6 +336,7 @@ fun MessagesApp(viewModel: MessagesViewModel) {
         onTogglePin = {
             (state.actionSheet as? LongPressTarget.Conversation)?.let { viewModel.togglePin(it.conversation) }
         },
+        onSaveContact = viewModel::requestSaveContact,
         onDelete = viewModel::requestDeleteActionSheetTarget,
         onDismiss = viewModel::dismissActionSheet,
     )
@@ -326,12 +358,14 @@ fun MessagesApp(viewModel: MessagesViewModel) {
 private fun ActionSheetHost(
     target: LongPressTarget?,
     pinned: Boolean,
+    canSaveContact: Boolean,
     categoryLabelFor: (LongPressTarget) -> String,
     onToggleCategory: (LongPressTarget) -> Unit,
     onCopy: () -> Unit,
     onCopyCode: () -> Unit,
     onResend: () -> Unit,
     onTogglePin: () -> Unit,
+    onSaveContact: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -382,6 +416,7 @@ private fun ActionSheetHost(
             ActionSheetPanel(
                 target = current,
                 pinned = pinned,
+                canSaveContact = canSaveContact,
                 categoryLabel = categoryLabelFor(current),
                 onToggleCategory = {
                     haptics.tick()
@@ -391,6 +426,7 @@ private fun ActionSheetHost(
                 onCopyCode = onCopyCode,
                 onResend = onResend,
                 onTogglePin = onTogglePin,
+                onSaveContact = onSaveContact,
                 onDelete = onDelete,
                 onDismiss = onDismiss,
                 modifier = Modifier
@@ -408,12 +444,14 @@ private fun ActionSheetHost(
 private fun ActionSheetPanel(
     target: LongPressTarget,
     pinned: Boolean,
+    canSaveContact: Boolean,
     categoryLabel: String,
     onToggleCategory: () -> Unit,
     onCopy: () -> Unit,
     onCopyCode: () -> Unit,
     onResend: () -> Unit,
     onTogglePin: () -> Unit,
+    onSaveContact: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -537,6 +575,19 @@ private fun ActionSheetPanel(
             iconBackground = palette.accentSoft,
             onClick = onToggleCategory,
         )
+        if (canSaveContact) {
+            ActionSheetRow(
+                icon = MessagesIconKind.Users,
+                label = "保存到联系人",
+                tint = palette.text,
+                iconTint = palette.onAccentSoft,
+                iconBackground = palette.accentSoft,
+                onClick = {
+                    haptics.tick()
+                    onSaveContact()
+                },
+            )
+        }
         ActionSheetRow(
             icon = MessagesIconKind.Delete,
             label = "删除",

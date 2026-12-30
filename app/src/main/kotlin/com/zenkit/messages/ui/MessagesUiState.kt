@@ -140,4 +140,5 @@ sealed interface MessagesEvent {
     data object RequestPermission : MessagesEvent
     data class RequestPermissions(val permissions: List<String>) : MessagesEvent
     data object RequestDefaultSms : MessagesEvent
+    data class SaveToContacts(val address: String) : MessagesEvent
 }

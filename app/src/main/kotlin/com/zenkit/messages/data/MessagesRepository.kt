@@ -60,6 +60,9 @@ interface MessagesRepository {
     /** 按号码解析联系人名称；无 READ_CONTACTS 权限或查不到时返回 null。 */
     fun resolveContactName(address: String): String?
 
+    /** 清空联系人名称缓存，通讯录变更后调用。 */
+    fun invalidateContactCache()
+
     /** 读取通讯录联系人姓名与号码（按姓名排序，最多 1000 条）；无权限时返回空列表。 */
     fun loadContacts(): List<ContactItem>
 

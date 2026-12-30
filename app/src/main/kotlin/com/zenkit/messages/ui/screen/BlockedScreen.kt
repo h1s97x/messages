@@ -123,7 +123,7 @@ private fun BlockedRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ConversationAvatar(title = title, size = 42.dp)
+            ConversationAvatar(title = title, size = 42.dp, address = conversation.address)
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

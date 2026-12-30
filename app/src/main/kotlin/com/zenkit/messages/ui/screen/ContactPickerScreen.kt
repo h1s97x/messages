@@ -456,6 +456,7 @@ private fun ContactPickerRow(
         title = contact.name,
         subtitle = contact.number,
         avatarTitle = contact.name,
+        avatarAddress = contact.number,
         checked = checked,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
         background = if (checked) palette.accentSoft.copy(alpha = 0.45f) else palette.surface,
@@ -500,6 +501,7 @@ private fun GroupsTabContent(
                             title = group.title,
                             subtitle = "${group.numbers.size} 个号码",
                             avatarTitle = group.title,
+                            avatarAddress = null,
                             checked = checked,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
                             background = if (checked == true) palette.accentSoft.copy(alpha = 0.45f) else palette.surface,
@@ -555,6 +557,7 @@ private fun CallsTabContent(
                             title = title,
                             subtitle = subtitle,
                             avatarTitle = title,
+                            avatarAddress = call.number,
                             checked = checked,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
                             background = if (checked) palette.accentSoft.copy(alpha = 0.45f) else palette.surface,
@@ -572,6 +575,7 @@ private fun PickerRow(
     title: String,
     subtitle: String,
     avatarTitle: String,
+    avatarAddress: String?,
     checked: Boolean?,
     modifier: Modifier = Modifier,
     background: Color = Color.Transparent,
@@ -593,7 +597,7 @@ private fun PickerRow(
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ConversationAvatar(title = avatarTitle, size = 40.dp)
+        ConversationAvatar(title = avatarTitle, size = 40.dp, address = avatarAddress)
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(
