@@ -31,6 +31,8 @@ import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.classify.NotificationGrouping
 import com.zenkit.messages.domain.classify.NotificationKind
+import com.zenkit.messages.domain.classify.OtpCodeEntry
+import com.zenkit.messages.domain.classify.OtpCodes
 import com.zenkit.messages.domain.contacts.ContactActions
 import com.zenkit.messages.domain.contacts.ContactGrouping
 import com.zenkit.messages.domain.contacts.RecipientSuggestions
@@ -555,12 +557,14 @@ class MessagesViewModel(
         }
         val filtered = ConversationSearch.filter(visible, query)
         val groups = NotificationGrouping.group(notifications)
+        val latestOtp = if (settings.splitTabs) OtpCodes.latest(groups) else null
         val allKnown = visible + archived
         return copy(
             conversations = visible,
             filteredConversations = filtered,
             messageConversations = messages,
             notificationGroups = groups,
+            latestOtp = latestOtp,
             blockedEntries = blocked,
             recentRecipients = RecipientSuggestions.recent(visible, RECENT_RECIPIENT_LIMIT),
             pinnedKeys = pinnedKeys.toSet(),
@@ -2064,6 +2068,17 @@ class MessagesViewModel(
         }
         clipboard.setPrimaryClip(ClipData.newPlainText("验证码", code))
         _events.tryEmit(MessagesEvent.Message("已复制验证码 $code"))
+    }
+
+    /** 通知页顶部验证码卡片：点按复制最新验证码。 */
+    fun copyOtpCode(entry: OtpCodeEntry) {
+        val clipboard = appContext.getSystemService(ClipboardManager::class.java)
+        if (clipboard == null) {
+            _events.tryEmit(MessagesEvent.Message("无法访问剪贴板"))
+            return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("验证码", entry.code))
+        _events.tryEmit(MessagesEvent.Message("已复制验证码 ${entry.code}"))
     }
 
     /** 置顶 / 取消置顶会话（保存在应用私有存储中）。 */

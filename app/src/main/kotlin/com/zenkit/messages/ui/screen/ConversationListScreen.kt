@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.sp
 import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.classify.NotificationGroup
 import com.zenkit.messages.domain.classify.NotificationKind
+import com.zenkit.messages.domain.classify.OtpCodeEntry
 import com.zenkit.messages.domain.favorite.FavoriteMessage
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.model.ConversationSummary
@@ -520,6 +521,16 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                                         contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
                                     ) {
                                         if (showNotificationGroups) {
+                                            if (!state.selectionMode && state.latestOtp != null) {
+                                                val otp = state.latestOtp
+                                                item(key = "otp-card") {
+                                                    OtpCard(
+                                                        entry = otp,
+                                                        timeLabel = MessageTime.listLabel(otp.date, now, zone),
+                                                        onClick = { viewModel.copyOtpCode(otp) },
+                                                    )
+                                                }
+                                            }
                                             item(key = "notification-filters") {
                                                 NotificationFilterRow(
                                                     groups = state.notificationGroups,
@@ -1745,6 +1756,101 @@ private fun SwipeableConversationRow(
                 onLongClick = onLongClick,
             )
         }
+    }
+}
+
+@Composable
+private fun OtpCard(
+    entry: OtpCodeEntry,
+    timeLabel: String,
+    onClick: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .pressScale(interaction, pressedScale = 0.98f)
+            .clip(shape)
+            .background(palette.accentSoft)
+            .border(1.dp, palette.accent.copy(alpha = 0.35f), shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            }
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .clip(MessagesShapes.Pill)
+                    .background(palette.accent)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = "验证码",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = palette.onAccent,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = entry.senderName,
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = timeLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                color = palette.muted,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = entry.code,
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontSize = 34.sp,
+                    lineHeight = 40.sp,
+                    letterSpacing = 3.sp,
+                ),
+                color = palette.text,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                MessagesIcon(
+                    kind = MessagesIconKind.Copy,
+                    contentDescription = "复制验证码",
+                    modifier = Modifier.size(20.dp),
+                    tint = palette.onAccent,
+                    strokeWidth = 2.dp,
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "点按卡片复制验证码",
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            color = palette.onAccentSoft,
+        )
     }
 }
 

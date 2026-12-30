@@ -3,6 +3,7 @@ package com.zenkit.messages.ui
 import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.NotificationGroup
 import com.zenkit.messages.domain.classify.NotificationKind
+import com.zenkit.messages.domain.classify.OtpCodeEntry
 import com.zenkit.messages.domain.favorite.FavoriteMessage
 import com.zenkit.messages.domain.model.CallLogItem
 import com.zenkit.messages.domain.model.ContactGroupItem
@@ -75,6 +76,8 @@ data class MessagesUiState(
     val notificationGroups: List<NotificationGroup> = emptyList(),
     /** 通知页当前筛选的细分类；null 表示全部。 */
     val notificationFilter: NotificationKind? = null,
+    /** 通知页顶部验证码卡片展示的最新验证码；没有时为 null。 */
+    val latestOtp: OtpCodeEntry? = null,
     /** 命中拦截规则的会话。 */
     val blockedEntries: List<BlockedEntry> = emptyList(),
     val query: String = "",
