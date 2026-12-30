@@ -17,7 +17,7 @@ The format is based on Keep a Changelog.
 
 - `:app:testDebugUnitTest`：165 个测试全部通过（31 个文件；新增 `ScheduledSendTest`、`BackupCodecTest`、`PinyinSearchTest`、`ConversationSelectionTest`，并在 `ContactGroupingTest`、`ContactSearchTest`、`ConversationSearchTest`、`BackupCodecTest`、`MessagesUiStateTest` 补充拼音匹配、备份归档字段与多选确认动作断言）。
 - `:app:ktlintCheck`：通过（无代码风格违规）。
-- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，11,545,512 字节（约 11.01 MB）。
+- `:app:assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`，11,215,709 字节（约 10.70 MB）。
 - 按约定仅做代码、单元测试、静态检查与构建，**未启动模拟器 / AVD / 真机实测**；以下均未在设备上核对：定时发送弹窗与日期时间选择、AlarmManager 精确 / 降级触发与 Doze / 厂商省电 / 开机重排、到点发送与失败通知、设置页定时短信列表与取消、SAF 备份导出 / 导入文件选择器与大数据量导入、非默认应用导入跳过短信正文、拼音首字母与全拼搜索在真实通讯录中的表现、长按归档与多选入口、多选头部 / 复选框 / 底部操作栏、归档入口与归档视图、批量已读 / 改标 / 归档 / 删除确认。
 
 ### Known limitations
