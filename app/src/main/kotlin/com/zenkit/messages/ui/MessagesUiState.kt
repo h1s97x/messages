@@ -3,6 +3,7 @@ package com.zenkit.messages.ui
 import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.NotificationGroup
 import com.zenkit.messages.domain.classify.NotificationKind
+import com.zenkit.messages.domain.favorite.FavoriteMessage
 import com.zenkit.messages.domain.model.CallLogItem
 import com.zenkit.messages.domain.model.ContactGroupItem
 import com.zenkit.messages.domain.model.ContactItem
@@ -96,6 +97,10 @@ data class MessagesUiState(
     val archivedConversations: List<ConversationSummary> = emptyList(),
     /** 是否正在查看归档会话列表。 */
     val viewingArchived: Boolean = false,
+    /** 收藏的短信（仅保存在应用本地），按时间倒序。 */
+    val favorites: List<FavoriteMessage> = emptyList(),
+    /** 是否正在查看收藏短信列表。 */
+    val viewingFavorites: Boolean = false,
     /** 会话列表多选模式。 */
     val selectionMode: Boolean = false,
     val selectedConversationKeys: Set<String> = emptySet(),

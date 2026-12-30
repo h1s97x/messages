@@ -37,6 +37,7 @@ enum class MessagesIconKind {
     Clock,
     Archive,
     Select,
+    Star,
 }
 
 /** 与 ZenKit 其他应用一致的线性图标，全部用 Canvas 绘制，不依赖图标库。 */
@@ -299,6 +300,23 @@ fun MessagesIcon(
                     moveTo(8.6f * scale, 12.2f * scale)
                     lineTo(11.2f * scale, 14.8f * scale)
                     lineTo(15.6f * scale, 9.6f * scale)
+                }
+                drawPath(path, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.Star -> {
+                val path = Path().apply {
+                    moveTo(12f * scale, 4f * scale)
+                    lineTo(14.5f * scale, 9.2f * scale)
+                    lineTo(20f * scale, 10f * scale)
+                    lineTo(16f * scale, 14f * scale)
+                    lineTo(17f * scale, 20f * scale)
+                    lineTo(12f * scale, 17.2f * scale)
+                    lineTo(7f * scale, 20f * scale)
+                    lineTo(8f * scale, 14f * scale)
+                    lineTo(4f * scale, 10f * scale)
+                    lineTo(9.5f * scale, 9.2f * scale)
+                    close()
                 }
                 drawPath(path, color = tint, style = lineStyle)
             }

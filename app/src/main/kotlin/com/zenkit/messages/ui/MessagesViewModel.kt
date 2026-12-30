@@ -34,6 +34,9 @@ import com.zenkit.messages.domain.classify.NotificationKind
 import com.zenkit.messages.domain.contacts.ContactActions
 import com.zenkit.messages.domain.contacts.ContactGrouping
 import com.zenkit.messages.domain.contacts.RecipientSuggestions
+import com.zenkit.messages.domain.favorite.FavoriteMessage
+import com.zenkit.messages.domain.favorite.FavoriteMessages
+import com.zenkit.messages.domain.favorite.FavoriteMessagesCodec
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.model.ContactGroupItem
 import com.zenkit.messages.domain.model.ConversationSummary
@@ -87,6 +90,7 @@ private data class BackupImportSummary(
     val pinnedKeys: LinkedHashSet<String>,
     val archivedKeys: LinkedHashSet<String>,
     val scheduled: List<ScheduledMessage>,
+    val favorites: List<FavoriteMessage>,
     val restore: BackupMessageRestore,
     val expiredScheduled: Int,
 )
@@ -101,6 +105,7 @@ class MessagesViewModel(
     private val scheduledStore = ScheduledSendStore(appContext)
     private val pinnedKeys = HashSet<String>()
     private val archivedKeys = HashSet<String>()
+    private val favorites = ArrayList<FavoriteMessage>()
     private val _state = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = _state.asStateFlow()
 
@@ -142,6 +147,7 @@ class MessagesViewModel(
     init {
         pinnedKeys += prefs.getStringSet(KEY_PINNED, emptySet()).orEmpty()
         archivedKeys += ConversationSelection.normalizeKeys(prefs.getStringSet(KEY_ARCHIVED, emptySet()).orEmpty())
+        favorites += FavoriteMessagesCodec.decode(prefs.getString(KEY_FAVORITES, null))
         restoreLocalSent()
         val settings = rulesStore.load()
         val overrides = CategoryOverrides.decode(prefs.getStringSet(LocalRulesStore.KEY_CATEGORY_OVERRIDES, emptySet()))
@@ -154,6 +160,7 @@ class MessagesViewModel(
             it.copy(
                 pinnedKeys = pinnedKeys.toSet(),
                 archivedKeys = archivedKeys.toSet(),
+                favorites = favorites.toList(),
                 isDefaultSms = MessagesPermissions.isDefaultSmsApp(appContext),
                 settings = settings,
                 scheduledMessages = scheduled,
@@ -627,6 +634,7 @@ class MessagesViewModel(
                     archivedKeys = archivedKeys.toList(),
                     scheduledMessages = scheduledStore.load(),
                     messages = messages,
+                    favorites = FavoriteMessages.sorted(favorites),
                 )
                 val bytes = BackupCodec.encode(data).toByteArray(Charsets.UTF_8)
                 val stream = resolver.openOutputStream(uri) ?: throw IllegalStateException("无法写入备份文件")
@@ -637,7 +645,7 @@ class MessagesViewModel(
                 messages.size to bytes.size
             }
             result.onSuccess { (count, size) ->
-                _events.tryEmit(MessagesEvent.Message("已导出备份：设置与 $count 条短信（${size / 1024} KB）"))
+                _events.tryEmit(MessagesEvent.Message("已导出备份：设置、收藏与 $count 条短信（${size / 1024} KB）"))
             }.onFailure {
                 _events.tryEmit(MessagesEvent.Message("导出备份失败，请检查存储位置是否可用"))
             }
@@ -670,11 +678,13 @@ class MessagesViewModel(
                     if (normalized.isNotEmpty()) newPinned += normalized
                 }
                 val newArchived = LinkedHashSet(ConversationSelection.normalizeKeys(data.archivedKeys))
+                val newFavorites = FavoriteMessages.sorted(data.favorites).take(FavoriteMessages.MAX_FAVORITES)
                 rulesStore.save(data.settings)
                 prefs.edit()
                     .putStringSet(LocalRulesStore.KEY_CATEGORY_OVERRIDES, HashSet(data.overrides.encode()))
                     .putStringSet(KEY_PINNED, HashSet(newPinned))
                     .putStringSet(KEY_ARCHIVED, HashSet(newArchived))
+                    .putString(KEY_FAVORITES, FavoriteMessagesCodec.encode(newFavorites))
                     .apply()
                 scheduledStore.load().forEach { ScheduledSendScheduler.cancel(appContext, it.id) }
                 scheduledStore.save(upcoming)
@@ -685,6 +695,7 @@ class MessagesViewModel(
                     pinnedKeys = newPinned,
                     archivedKeys = newArchived,
                     scheduled = upcoming,
+                    favorites = newFavorites,
                     restore = restore,
                     expiredScheduled = expiredScheduled,
                 )
@@ -694,12 +705,15 @@ class MessagesViewModel(
                 pinnedKeys.addAll(summary.pinnedKeys)
                 archivedKeys.clear()
                 archivedKeys.addAll(summary.archivedKeys)
+                favorites.clear()
+                favorites.addAll(summary.favorites)
                 _state.update {
                     it.copy(
                         settings = summary.settings,
                         categoryOverrides = summary.overrides,
                         pinnedKeys = pinnedKeys.toSet(),
                         archivedKeys = archivedKeys.toSet(),
+                        favorites = summary.favorites,
                         scheduledMessages = summary.scheduled,
                     ).withDisplayed()
                 }
@@ -1754,6 +1768,7 @@ class MessagesViewModel(
         _state.update {
             it.copy(
                 viewingArchived = true,
+                viewingFavorites = false,
                 selectionMode = false,
                 selectedConversationKeys = emptySet(),
                 actionSheet = null,
@@ -1775,6 +1790,77 @@ class MessagesViewModel(
                 actionSheet = null,
             )
         }
+    }
+
+    // ---------- 收藏短信 ----------
+
+    fun openFavorites() {
+        _state.update {
+            it.copy(
+                viewingFavorites = true,
+                viewingArchived = false,
+                selectionMode = false,
+                selectedConversationKeys = emptySet(),
+                actionSheet = null,
+                query = "",
+                searchHits = emptyList(),
+                searchingMessages = false,
+                searchHasMore = false,
+                loadingMoreSearch = false,
+            )
+        }
+    }
+
+    fun closeFavorites() {
+        _state.update {
+            it.copy(
+                viewingFavorites = false,
+                selectionMode = false,
+                selectedConversationKeys = emptySet(),
+                actionSheet = null,
+            )
+        }
+    }
+
+    fun isFavorite(message: SmsMessage): Boolean = FavoriteMessages.contains(_state.value.favorites, message)
+
+    /** 收藏 / 取消收藏单条短信，保存在应用私有存储中。 */
+    fun toggleFavorite(message: SmsMessage) {
+        val removing = isFavorite(message)
+        val updated = FavoriteMessages.toggle(_state.value.favorites, message)
+        favorites.clear()
+        favorites.addAll(updated)
+        prefs.edit().putString(KEY_FAVORITES, FavoriteMessagesCodec.encode(updated)).apply()
+        _state.update { it.copy(actionSheet = null, favorites = updated) }
+        _events.tryEmit(MessagesEvent.Message(if (removing) "已取消收藏" else "已收藏短信"))
+    }
+
+    fun removeFavorite(favorite: FavoriteMessage) {
+        val current = _state.value.favorites
+        val updated = FavoriteMessages.remove(current, favorite)
+        if (updated.size == current.size) return
+        favorites.clear()
+        favorites.addAll(updated)
+        prefs.edit().putString(KEY_FAVORITES, FavoriteMessagesCodec.encode(updated)).apply()
+        _state.update { it.copy(favorites = updated) }
+        _events.tryEmit(MessagesEvent.Message("已取消收藏"))
+    }
+
+    fun openFavorite(favorite: FavoriteMessage) {
+        val key = SentOverlay.addressKey(favorite.address)
+        val contactName = (_state.value.conversations + _state.value.archivedConversations)
+            .firstOrNull { SentOverlay.addressKey(it.address) == key }
+            ?.contactName
+        openConversation(
+            ConversationSummary(
+                threadId = favorite.threadId,
+                address = favorite.address,
+                contactName = contactName,
+                snippet = ConversationDisplay.snippet(favorite.body),
+                date = favorite.date,
+                lastDirection = favorite.direction,
+            ),
+        )
     }
 
     private fun persistArchived(keys: Set<String>) {
@@ -2270,6 +2356,7 @@ class MessagesViewModel(
         private const val KEY_PERMISSION_REQUESTED = "permission_requested"
         private const val KEY_PINNED = "pinned_keys"
         private const val KEY_ARCHIVED = "archived_keys"
+        private const val KEY_FAVORITES = "favorite_messages"
         private const val KEY_LOCAL_SENT = "local_sent_overlay"
         private const val KEY_SIM = "selected_subscription_id"
         private const val KEY_DRAFT_PREFIX = "draft_"

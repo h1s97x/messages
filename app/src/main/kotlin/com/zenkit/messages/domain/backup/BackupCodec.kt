@@ -2,6 +2,8 @@ package com.zenkit.messages.domain.backup
 
 import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.MessageCategory
+import com.zenkit.messages.domain.favorite.FavoriteMessage
+import com.zenkit.messages.domain.favorite.FavoriteMessages
 import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
@@ -11,7 +13,7 @@ import com.zenkit.messages.domain.schedule.ScheduledMessage
 import com.zenkit.messages.domain.schedule.ScheduledSendRules
 import com.zenkit.messages.domain.settings.MessagesSettings
 
-/** 一次本地备份包含的全部内容：应用设置、拦截规则、分类纠正、置顶、归档、定时短信与最近短信。 */
+/** 一次本地备份包含的全部内容：应用设置、拦截规则、分类纠正、置顶、归档、收藏、定时短信与最近短信。 */
 data class BackupData(
     val version: Int = BackupCodec.FORMAT_VERSION,
     val exportedAt: Long = 0L,
@@ -21,6 +23,7 @@ data class BackupData(
     val archivedKeys: List<String> = emptyList(),
     val scheduledMessages: List<ScheduledMessage> = emptyList(),
     val messages: List<SmsMessage> = emptyList(),
+    val favorites: List<FavoriteMessage> = emptyList(),
 )
 
 /** 本地备份文件（JSON）的纯 Kotlin 编解码器；文件读写与 SAF 权限由界面层负责。 */
@@ -89,6 +92,15 @@ object BackupCodec {
                     "read" to message.read,
                 )
             },
+            "favorites" to FavoriteMessages.sorted(data.favorites).take(FavoriteMessages.MAX_FAVORITES).map { favorite ->
+                linkedMapOf(
+                    "address" to favorite.address,
+                    "body" to favorite.body,
+                    "date" to favorite.date,
+                    "direction" to favorite.direction.name,
+                    "threadId" to favorite.threadId,
+                )
+            },
         )
         return MiniJson.stringify(root)
     }
@@ -115,6 +127,7 @@ object BackupCodec {
             archivedKeys = readStringList(root["archivedKeys"]),
             scheduledMessages = decodeScheduled(root["scheduledMessages"]),
             messages = decodeMessages(root["messages"]),
+            favorites = decodeFavorites(root["favorites"]),
         )
     }
 
@@ -215,6 +228,31 @@ object BackupCodec {
         return out
     }
 
+    private fun decodeFavorites(raw: Any?): List<FavoriteMessage> {
+        val items = raw as? List<*> ?: return emptyList()
+        val out = ArrayList<FavoriteMessage>()
+        val seen = HashSet<String>()
+        for (entry in items) {
+            if (out.size >= FavoriteMessages.MAX_FAVORITES) break
+            val map = entry as? Map<*, *> ?: continue
+            val address = (map["address"] as? String)?.trim().orEmpty()
+            val body = map["body"] as? String ?: continue
+            val date = (map["date"] as? Number)?.toLong() ?: continue
+            if (address.isEmpty() || date <= 0) continue
+            val direction = parseDirection(map["direction"])
+            val threadId = (map["threadId"] as? Number)?.toLong()?.takeIf { it > 0 }
+            val favorite = FavoriteMessage(
+                address = address,
+                body = body,
+                date = date,
+                direction = direction,
+                threadId = threadId,
+            )
+            if (seen.add(favorite.key)) out += favorite
+        }
+        return FavoriteMessages.sorted(out)
+    }
+
     private fun parseDirection(value: Any?): SmsDirection {
         val name = value as? String ?: return SmsDirection.INBOX
         return SmsDirection.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: SmsDirection.INBOX
@@ -267,7 +305,7 @@ object BackupImportRules {
         if (failed > 0) details += "写入失败 $failed 条"
         if (skippedNoDefault > 0) details += "未写入短信 $skippedNoDefault 条（需设为默认短信应用）"
         if (expiredScheduled > 0) details += "忽略过期定时短信 $expiredScheduled 条"
-        val head = "已导入备份：设置与规则已更新"
+        val head = "已导入备份：设置、规则与收藏已更新"
         return if (details.isEmpty()) head else "$head，${details.joinToString("，")}"
     }
 }

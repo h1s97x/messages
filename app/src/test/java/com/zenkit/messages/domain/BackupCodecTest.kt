@@ -2,6 +2,7 @@ package com.zenkit.messages.domain.backup
 
 import com.zenkit.messages.domain.classify.CategoryOverrides
 import com.zenkit.messages.domain.classify.MessageCategory
+import com.zenkit.messages.domain.favorite.FavoriteMessage
 import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.rules.AutoDeletePolicy
@@ -66,6 +67,16 @@ class BackupCodecTest {
                 ),
                 message(id = 2, body = "", date = 1_800_000_000_000L, direction = SmsDirection.FAILED),
             ),
+            favorites = listOf(
+                FavoriteMessage(
+                    address = "+86 138 0013 8000",
+                    body = "收藏正文\n带换行",
+                    date = 1_900_000_000_500L,
+                    direction = SmsDirection.INBOX,
+                    threadId = 10L,
+                ),
+                FavoriteMessage("10086", "无会话收藏", 1_800_000_000_000L, SmsDirection.SENT, null),
+            ),
         )
         val json = BackupCodec.encode(data)
         val decoded = BackupCodec.decode(json)
@@ -101,6 +112,13 @@ class BackupCodecTest {
                 "messages": {"7": "N", "x": "M"}
               },
               "pinnedKeys": ["  ", "13800138000", "13800138000"],
+              "favorites": [
+                {"address": "10086", "body": "保留", "date": 300, "direction": "sent", "threadId": 8},
+                {"address": "", "body": "无号码", "date": 100},
+                {"address": "10086", "body": "无时间"},
+                {"address": "10086", "body": "坏时间", "date": "soon"},
+                {"address": "10086", "body": "保留", "date": 300, "direction": "sent", "threadId": 9}
+              ],
               "scheduledMessages": [
                 {"id": "ok", "address": "10086", "body": "hi", "scheduledAt": 100, "subscriptionId": 1},
                 {"id": "", "address": "10086", "body": "hi", "scheduledAt": 100},
@@ -127,6 +145,10 @@ class BackupCodecTest {
         assertEquals("a", decoded.messages.first().body)
         assertEquals(SmsDirection.SENT, decoded.messages.first().direction)
         assertEquals(false, decoded.messages.first().read)
+        assertEquals(1, decoded.favorites.size)
+        assertEquals("保留", decoded.favorites.first().body)
+        assertEquals(SmsDirection.SENT, decoded.favorites.first().direction)
+        assertEquals(8L, decoded.favorites.first().threadId)
     }
 
     @Test
@@ -169,7 +191,7 @@ class BackupCodecTest {
 
     @Test
     fun summaryDescribesEveryOutcome() {
-        val head = "已导入备份：设置与规则已更新"
+        val head = "已导入备份：设置、规则与收藏已更新"
         assertEquals(head, BackupImportRules.summary(0, 0, 0, 0, 0))
         assertEquals(
             "$head，恢复短信 3 条，跳过重复 2 条，写入失败 1 条，" +

@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.sp
 import com.zenkit.messages.domain.classify.MessageCategory
 import com.zenkit.messages.domain.classify.NotificationGroup
 import com.zenkit.messages.domain.classify.NotificationKind
+import com.zenkit.messages.domain.favorite.FavoriteMessage
 import com.zenkit.messages.domain.format.ConversationDisplay
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.MessageSearchHit
@@ -108,6 +109,7 @@ import com.zenkit.messages.ui.ListTab
 import com.zenkit.messages.ui.MessagesUiState
 import com.zenkit.messages.ui.MessagesViewModel
 import com.zenkit.messages.ui.PermissionUiState
+import com.zenkit.messages.ui.SentOverlay
 import com.zenkit.messages.ui.components.ConversationAvatar
 import com.zenkit.messages.ui.components.MessagesIcon
 import com.zenkit.messages.ui.components.MessagesIconKind
@@ -119,9 +121,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 
-private enum class ListHeaderMode { TITLE, SEARCH, ARCHIVE }
+private enum class ListHeaderMode { TITLE, SEARCH, ARCHIVE, FAVORITES }
 
-private enum class ListContentState { LOADING, ERROR, EMPTY, EMPTY_MESSAGES, EMPTY_NOTIFICATIONS, EMPTY_ARCHIVED, RESULTS, LIST }
+private enum class ListContentState {
+    LOADING,
+    ERROR,
+    EMPTY,
+    EMPTY_MESSAGES,
+    EMPTY_NOTIFICATIONS,
+    EMPTY_ARCHIVED,
+    EMPTY_FAVORITES,
+    RESULTS,
+    LIST,
+}
 
 private fun conversationKey(conversation: ConversationSummary): String =
     conversation.threadId?.let { "thread-$it" } ?: "address-${conversation.address}-${conversation.date}"
@@ -150,8 +162,9 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
     }
 
     BackHandler(enabled = state.selectionMode) { viewModel.cancelSelection() }
-    BackHandler(enabled = !state.selectionMode && state.viewingArchived) { viewModel.closeArchive() }
-    BackHandler(enabled = !state.selectionMode && !state.viewingArchived && searching) { closeSearch() }
+    BackHandler(enabled = !state.selectionMode && state.viewingFavorites) { viewModel.closeFavorites() }
+    BackHandler(enabled = !state.selectionMode && !state.viewingFavorites && state.viewingArchived) { viewModel.closeArchive() }
+    BackHandler(enabled = !state.selectionMode && !state.viewingFavorites && !state.viewingArchived && searching) { closeSearch() }
     LaunchedEffect(searching) {
         if (!searching && state.query.isNotEmpty()) viewModel.clearQuery()
     }
@@ -162,6 +175,7 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
         }
     }
     val headerMode = when {
+        state.viewingFavorites && !state.selectionMode -> ListHeaderMode.FAVORITES
         state.viewingArchived && !state.selectionMode -> ListHeaderMode.ARCHIVE
         searching && !state.selectionMode -> ListHeaderMode.SEARCH
         else -> ListHeaderMode.TITLE
@@ -175,13 +189,15 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
         !searching &&
         state.permission == PermissionUiState.GRANTED &&
         !state.selectionMode &&
-        !state.viewingArchived
+        !state.viewingArchived &&
+        !state.viewingFavorites
     val fabBottomPadding by animateDpAsState(
         targetValue = if (showTabs) 92.dp else 20.dp,
         animationSpec = tween(220),
         label = "fabBottomPadding",
     )
     val selectionList = when {
+        state.viewingFavorites -> emptyList()
         state.viewingArchived -> state.archivedConversations
         state.settings.splitTabs && state.listTab == ListTab.NOTIFICATIONS -> state.notificationGroups.map { it.latest }
         state.settings.splitTabs && state.listTab == ListTab.MESSAGES -> state.messageConversations
@@ -264,6 +280,15 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                                     viewModel.closeArchive()
                                 },
                             )
+
+                            ListHeaderMode.FAVORITES -> FavoritesTitleHeader(
+                                count = state.favorites.size,
+                                collapsed = collapsed,
+                                onBack = {
+                                    haptics.tick()
+                                    viewModel.closeFavorites()
+                                },
+                            )
                         }
                     }
                 }
@@ -287,6 +312,7 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                 !searching &&
                 !state.selectionMode &&
                 !state.viewingArchived &&
+                !state.viewingFavorites &&
                 state.permission == com.zenkit.messages.ui.PermissionUiState.GRANTED
             ) {
                 DefaultSmsBanner(
@@ -298,6 +324,7 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
             }
 
             if (!state.viewingArchived &&
+                !state.viewingFavorites &&
                 !state.selectionMode &&
                 !searching &&
                 state.archivedConversations.isNotEmpty() &&
@@ -312,9 +339,27 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
                 )
             }
 
+            if (!state.viewingArchived &&
+                !state.viewingFavorites &&
+                !state.selectionMode &&
+                !searching &&
+                state.favorites.isNotEmpty() &&
+                state.permission == com.zenkit.messages.ui.PermissionUiState.GRANTED
+            ) {
+                FavoritesBar(
+                    count = state.favorites.size,
+                    onClick = {
+                        haptics.tick()
+                        viewModel.openFavorites()
+                    },
+                )
+            }
+
             val splitTabs = state.settings.splitTabs
             val swipeEnabled = state.settings.swipeDelete && !state.selectionMode
             val contentState = when {
+                state.viewingFavorites && state.favorites.isEmpty() -> ListContentState.EMPTY_FAVORITES
+                state.viewingFavorites -> ListContentState.LIST
                 state.loading && state.conversations.isEmpty() && state.archivedConversations.isEmpty() ->
                     ListContentState.LOADING
                 state.error != null && state.conversations.isEmpty() && state.archivedConversations.isEmpty() ->
@@ -433,105 +478,135 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
 
                             ListContentState.RESULTS -> SearchResults(state = state, zone = zone, now = now, viewModel = viewModel)
 
+                            ListContentState.EMPTY_FAVORITES -> ListCenteredState {
+                                StateBadge(MessagesIconKind.Star)
+                                Spacer(Modifier.height(16.dp))
+                                Text("暂无收藏短信", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "长按短信选择「收藏短信」，\n收藏内容仅保存在本应用本地。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.muted,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(20.dp))
+                                PillButton(
+                                    label = "返回短信",
+                                    primary = false,
+                                    icon = MessagesIconKind.Back,
+                                    onClick = viewModel::closeFavorites,
+                                )
+                            }
+
                             ListContentState.LIST -> {
-                                val showNotificationGroups = splitTabs && state.listTab == ListTab.NOTIFICATIONS && !state.viewingArchived
-                                val conversations = when {
-                                    state.viewingArchived -> state.archivedConversations
-                                    splitTabs && state.listTab == ListTab.MESSAGES -> state.messageConversations
-                                    else -> state.conversations
-                                }
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
-                                ) {
-                                    if (showNotificationGroups) {
-                                        item(key = "notification-filters") {
-                                            NotificationFilterRow(
-                                                groups = state.notificationGroups,
-                                                selected = state.notificationFilter,
-                                                onSelect = { kind ->
-                                                    haptics.tick()
-                                                    viewModel.selectNotificationFilter(kind)
-                                                },
-                                            )
-                                        }
-                                        val groups = state.visibleNotificationGroups
-                                        if (groups.isEmpty()) {
-                                            item(key = "notification-filter-empty") {
-                                                Text(
-                                                    text = "该分类暂无通知",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = palette.muted,
-                                                    textAlign = TextAlign.Center,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 20.dp, vertical = 40.dp),
+                                if (state.viewingFavorites) {
+                                    FavoriteList(
+                                        favorites = state.favorites,
+                                        conversations = state.conversations + state.archivedConversations,
+                                        zone = zone,
+                                        now = now,
+                                        viewModel = viewModel,
+                                    )
+                                } else {
+                                    val showNotificationGroups = splitTabs && state.listTab == ListTab.NOTIFICATIONS && !state.viewingArchived
+                                    val conversations = when {
+                                        state.viewingArchived -> state.archivedConversations
+                                        splitTabs && state.listTab == ListTab.MESSAGES -> state.messageConversations
+                                        else -> state.conversations
+                                    }
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
+                                    ) {
+                                        if (showNotificationGroups) {
+                                            item(key = "notification-filters") {
+                                                NotificationFilterRow(
+                                                    groups = state.notificationGroups,
+                                                    selected = state.notificationFilter,
+                                                    onSelect = { kind ->
+                                                        haptics.tick()
+                                                        viewModel.selectNotificationFilter(kind)
+                                                    },
                                                 )
                                             }
-                                        }
-                                        itemsIndexed(
-                                            items = groups,
-                                            key = { _, group -> "ng-${group.address}-${group.latest.threadId ?: group.latest.date}" },
-                                        ) { index, group ->
-                                            val key = "ng-${group.address}"
-                                            NotificationGroupRow(
-                                                group = group,
-                                                timeLabel = MessageTime.listLabel(group.latest.date, now, zone),
-                                                shape = groupedShape(index, groups.size),
-                                                animateIn = animatedIds.add(key),
-                                                appearDelay = minOf(index, 8) * 26,
-                                                pinned = ConversationOrder.key(group.address) in state.pinnedKeys,
-                                                selectable = state.selectionMode,
-                                                selected = ConversationSelection.keyOf(group.address) in state.selectedConversationKeys,
-                                                onClick = {
-                                                    if (state.selectionMode) {
-                                                        viewModel.toggleSelection(group.latest)
-                                                    } else {
-                                                        viewModel.openNotificationGroup(group)
-                                                    }
-                                                },
-                                                onLongClick = {
-                                                    if (state.selectionMode) {
-                                                        viewModel.toggleSelection(group.latest)
-                                                    } else {
-                                                        viewModel.onConversationLongPress(group.latest)
-                                                    }
-                                                },
-                                            )
-                                        }
-                                    } else {
-                                        itemsIndexed(
-                                            items = conversations,
-                                            key = { _, conversation -> conversationKey(conversation) },
-                                        ) { index, conversation ->
-                                            val key = conversationKey(conversation)
-                                            SwipeableConversationRow(
-                                                conversation = conversation,
-                                                timeLabel = MessageTime.listLabel(conversation.date, now, zone),
-                                                shape = groupedShape(index, conversations.size),
-                                                animateIn = animatedIds.add(key),
-                                                appearDelay = minOf(index, 8) * 26,
-                                                pinned = ConversationOrder.key(conversation.address) in state.pinnedKeys,
-                                                selectable = state.selectionMode,
-                                                selected = ConversationSelection.keyOf(conversation.address) in state.selectedConversationKeys,
-                                                swipeEnabled = swipeEnabled,
-                                                onClick = {
-                                                    if (state.selectionMode) {
-                                                        viewModel.toggleSelection(conversation)
-                                                    } else {
-                                                        viewModel.openConversation(conversation)
-                                                    }
-                                                },
-                                                onLongClick = {
-                                                    if (state.selectionMode) {
-                                                        viewModel.toggleSelection(conversation)
-                                                    } else {
-                                                        viewModel.onConversationLongPress(conversation)
-                                                    }
-                                                },
-                                                onSwipeDelete = { viewModel.swipeDeleteConversation(conversation) },
-                                            )
+                                            val groups = state.visibleNotificationGroups
+                                            if (groups.isEmpty()) {
+                                                item(key = "notification-filter-empty") {
+                                                    Text(
+                                                        text = "该分类暂无通知",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = palette.muted,
+                                                        textAlign = TextAlign.Center,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 20.dp, vertical = 40.dp),
+                                                    )
+                                                }
+                                            }
+                                            itemsIndexed(
+                                                items = groups,
+                                                key = { _, group -> "ng-${group.address}-${group.latest.threadId ?: group.latest.date}" },
+                                            ) { index, group ->
+                                                val key = "ng-${group.address}"
+                                                NotificationGroupRow(
+                                                    group = group,
+                                                    timeLabel = MessageTime.listLabel(group.latest.date, now, zone),
+                                                    shape = groupedShape(index, groups.size),
+                                                    animateIn = animatedIds.add(key),
+                                                    appearDelay = minOf(index, 8) * 26,
+                                                    pinned = ConversationOrder.key(group.address) in state.pinnedKeys,
+                                                    selectable = state.selectionMode,
+                                                    selected = ConversationSelection.keyOf(group.address) in state.selectedConversationKeys,
+                                                    onClick = {
+                                                        if (state.selectionMode) {
+                                                            viewModel.toggleSelection(group.latest)
+                                                        } else {
+                                                            viewModel.openNotificationGroup(group)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        if (state.selectionMode) {
+                                                            viewModel.toggleSelection(group.latest)
+                                                        } else {
+                                                            viewModel.onConversationLongPress(group.latest)
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        } else {
+                                            itemsIndexed(
+                                                items = conversations,
+                                                key = { _, conversation -> conversationKey(conversation) },
+                                            ) { index, conversation ->
+                                                val key = conversationKey(conversation)
+                                                SwipeableConversationRow(
+                                                    conversation = conversation,
+                                                    timeLabel = MessageTime.listLabel(conversation.date, now, zone),
+                                                    shape = groupedShape(index, conversations.size),
+                                                    animateIn = animatedIds.add(key),
+                                                    appearDelay = minOf(index, 8) * 26,
+                                                    pinned = ConversationOrder.key(conversation.address) in state.pinnedKeys,
+                                                    selectable = state.selectionMode,
+                                                    selected = ConversationSelection.keyOf(conversation.address) in state.selectedConversationKeys,
+                                                    swipeEnabled = swipeEnabled,
+                                                    onClick = {
+                                                        if (state.selectionMode) {
+                                                            viewModel.toggleSelection(conversation)
+                                                        } else {
+                                                            viewModel.openConversation(conversation)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        if (state.selectionMode) {
+                                                            viewModel.toggleSelection(conversation)
+                                                        } else {
+                                                            viewModel.onConversationLongPress(conversation)
+                                                        }
+                                                    },
+                                                    onSwipeDelete = { viewModel.swipeDeleteConversation(conversation) },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -563,7 +638,7 @@ fun ConversationListScreen(state: MessagesUiState, viewModel: MessagesViewModel)
         }
 
         AnimatedVisibility(
-            visible = fabShown && !state.selectionMode && !state.viewingArchived,
+            visible = fabShown && !state.selectionMode && !state.viewingArchived && !state.viewingFavorites,
             enter = scaleIn(
                 spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
                 initialScale = 0.6f,
@@ -821,6 +896,199 @@ private fun ArchivedBar(count: Int, onClick: () -> Unit) {
             contentDescription = null,
             modifier = Modifier.size(18.dp),
             tint = palette.muted,
+        )
+    }
+}
+
+@Composable
+private fun FavoritesTitleHeader(
+    count: Int,
+    collapsed: Boolean,
+    onBack: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val topPadding by animateDpAsState(
+        targetValue = if (collapsed) 4.dp else 10.dp,
+        animationSpec = tween(220),
+        label = "favoritesTopPadding",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = topPadding, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HeaderIconButton(
+            icon = MessagesIconKind.Back,
+            description = "返回短信",
+            onClick = onBack,
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(text = "收藏短信", style = MaterialTheme.typography.headlineLarge, color = palette.text)
+            Text(
+                text = "共 $count 条 · 仅保存在本机",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.muted,
+                modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoritesBar(count: Int, onClick: () -> Unit) {
+    val palette = LocalMessagesPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .pressScale(interaction, pressedScale = 0.98f)
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, RoundedCornerShape(18.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MessagesIcon(
+            kind = MessagesIconKind.Star,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = palette.onAccentSoft,
+            strokeWidth = 1.9.dp,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "收藏短信 $count 条",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.text,
+            modifier = Modifier.weight(1f),
+        )
+        MessagesIcon(
+            kind = MessagesIconKind.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = palette.muted,
+        )
+    }
+}
+
+@Composable
+private fun FavoriteList(
+    favorites: List<FavoriteMessage>,
+    conversations: List<ConversationSummary>,
+    zone: ZoneId,
+    now: Long,
+    viewModel: MessagesViewModel,
+) {
+    val contactNames = remember(conversations) {
+        val map = HashMap<String, String>()
+        conversations.forEach { conversation ->
+            val name = conversation.contactName?.trim().orEmpty()
+            if (name.isNotEmpty()) map[SentOverlay.addressKey(conversation.address)] = name
+        }
+        map
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
+    ) {
+        itemsIndexed(
+            items = favorites,
+            key = { _, favorite -> favorite.key },
+        ) { index, favorite ->
+            FavoriteRow(
+                favorite = favorite,
+                contactName = contactNames[SentOverlay.addressKey(favorite.address)],
+                timeLabel = MessageTime.listLabel(favorite.date, now, zone),
+                shape = groupedShape(index, favorites.size),
+                onClick = { viewModel.openFavorite(favorite) },
+                onRemove = { viewModel.removeFavorite(favorite) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoriteRow(
+    favorite: FavoriteMessage,
+    contactName: String?,
+    timeLabel: String,
+    shape: Shape,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val haptics = rememberMessagesHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val title = ConversationDisplay.title(favorite.address, contactName)
+    val prefix = when (favorite.direction) {
+        SmsDirection.SENT, SmsDirection.OUTBOX, SmsDirection.QUEUED -> "我："
+        SmsDirection.FAILED -> "发送失败："
+        else -> ""
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .pressScale(interaction, pressedScale = 0.98f)
+            .clip(shape)
+            .background(palette.surface)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            }
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ConversationAvatar(title = title, size = 46.dp, address = favorite.address)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 22.sp,
+                    ),
+                    color = palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                    color = palette.muted,
+                )
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = prefix + ConversationDisplay.snippet(favorite.body),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                color = palette.muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        HeaderTextAction(
+            label = "取消收藏",
+            tint = palette.muted,
+            onClick = {
+                haptics.tick()
+                onRemove()
+            },
         )
     }
 }

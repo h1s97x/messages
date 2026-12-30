@@ -329,6 +329,8 @@ fun MessagesApp(viewModel: MessagesViewModel) {
             ?.let { viewModel.isPinned(it.conversation.address) } ?: false,
         archived = (state.actionSheet as? LongPressTarget.Conversation)
             ?.let { viewModel.isArchived(it.conversation.address) } ?: false,
+        favorite = (state.actionSheet as? LongPressTarget.MessageItem)
+            ?.let { viewModel.isFavorite(it.message) } ?: false,
         canMultiSelect = state.actionSheet is LongPressTarget.Conversation && !state.queryActive,
         canSaveContact = canSaveContact,
         categoryLabelFor = { target ->
@@ -358,6 +360,9 @@ fun MessagesApp(viewModel: MessagesViewModel) {
         onCopyCode = viewModel::copyActionSheetCode,
         onResend = {
             (state.actionSheet as? LongPressTarget.MessageItem)?.let { viewModel.resendMessage(it.message) }
+        },
+        onToggleFavorite = {
+            (state.actionSheet as? LongPressTarget.MessageItem)?.let { viewModel.toggleFavorite(it.message) }
         },
         onTogglePin = {
             (state.actionSheet as? LongPressTarget.Conversation)?.let { viewModel.togglePin(it.conversation) }
@@ -391,6 +396,7 @@ private fun ActionSheetHost(
     target: LongPressTarget?,
     pinned: Boolean,
     archived: Boolean,
+    favorite: Boolean,
     canMultiSelect: Boolean,
     canSaveContact: Boolean,
     categoryLabelFor: (LongPressTarget) -> String,
@@ -398,6 +404,7 @@ private fun ActionSheetHost(
     onCopy: () -> Unit,
     onCopyCode: () -> Unit,
     onResend: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onMultiSelect: () -> Unit,
@@ -453,6 +460,7 @@ private fun ActionSheetHost(
                 target = current,
                 pinned = pinned,
                 archived = archived,
+                favorite = favorite,
                 canMultiSelect = canMultiSelect,
                 canSaveContact = canSaveContact,
                 categoryLabel = categoryLabelFor(current),
@@ -463,6 +471,7 @@ private fun ActionSheetHost(
                 onCopy = onCopy,
                 onCopyCode = onCopyCode,
                 onResend = onResend,
+                onToggleFavorite = onToggleFavorite,
                 onTogglePin = onTogglePin,
                 onToggleArchive = onToggleArchive,
                 onMultiSelect = onMultiSelect,
@@ -485,6 +494,7 @@ private fun ActionSheetPanel(
     target: LongPressTarget,
     pinned: Boolean,
     archived: Boolean,
+    favorite: Boolean,
     canMultiSelect: Boolean,
     canSaveContact: Boolean,
     categoryLabel: String,
@@ -492,6 +502,7 @@ private fun ActionSheetPanel(
     onCopy: () -> Unit,
     onCopyCode: () -> Unit,
     onResend: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onMultiSelect: () -> Unit,
@@ -595,6 +606,19 @@ private fun ActionSheetPanel(
                 onClick = {
                     haptics.tick()
                     onResend()
+                },
+            )
+        }
+        if (target is LongPressTarget.MessageItem) {
+            ActionSheetRow(
+                icon = MessagesIconKind.Star,
+                label = if (favorite) "取消收藏" else "收藏短信",
+                tint = palette.text,
+                iconTint = palette.onAccentSoft,
+                iconBackground = palette.accentSoft,
+                onClick = {
+                    haptics.tick()
+                    onToggleFavorite()
                 },
             )
         }
