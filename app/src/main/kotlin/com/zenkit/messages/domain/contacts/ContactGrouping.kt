@@ -4,6 +4,7 @@ import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.model.CallLogItem
 import com.zenkit.messages.domain.model.ContactGroupItem
 import com.zenkit.messages.domain.model.ContactItem
+import com.zenkit.messages.domain.search.PinyinSearch
 
 data class ContactGroupSection(
     val letter: String,
@@ -15,13 +16,17 @@ object ContactGrouping {
 
     val INDEX_LETTERS: List<String> = ('A'..'Z').map { it.toString() }
 
-    /** 分组首字母：优先系统 sortKey 首字母，其次姓名首字母，中文等无法识别归入 `#`。 */
+    /** 分组首字母：优先系统 sortKey 首字母，其次姓名首字母，中文按拼音首字母归类，无法识别归入 `#`。 */
     fun initial(name: String, sortKey: String = ""): String {
         val candidates = listOf(sortKey.trim(), name.trim())
         for (candidate in candidates) {
             val ch = candidate.firstOrNull() ?: continue
             val upper = ch.uppercaseChar()
             if (upper in 'A'..'Z') return upper.toString()
+        }
+        for (candidate in candidates) {
+            val pinyin = PinyinSearch.firstLetter(candidate) ?: continue
+            return pinyin.uppercaseChar().toString()
         }
         return "#"
     }
@@ -77,6 +82,7 @@ object ContactGrouping {
         val digits = PhoneNumber.digits(trimmed)
         return calls.filter { call ->
             call.name?.lowercase()?.contains(lower) == true ||
+                (call.name != null && PinyinSearch.matches(call.name, null, trimmed)) ||
                 call.number.lowercase().contains(lower) ||
                 call.number.replace(" ", "").contains(trimmed) ||
                 (digits.isNotEmpty() && PhoneNumber.digits(call.number).contains(digits))
@@ -88,7 +94,9 @@ object ContactGrouping {
         if (trimmed.isEmpty()) return groups
         val lower = trimmed.lowercase()
         return groups.filter { group ->
-            group.title.lowercase().contains(lower) || group.numbers.any { it.contains(trimmed) }
+            group.title.lowercase().contains(lower) ||
+                PinyinSearch.matches(group.title, null, trimmed) ||
+                group.numbers.any { it.contains(trimmed) }
         }
     }
 

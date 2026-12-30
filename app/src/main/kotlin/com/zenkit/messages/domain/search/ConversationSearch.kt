@@ -17,12 +17,14 @@ object ConversationSearch {
         val raw = conversation.address.lowercase()
         val canonical = PhoneNumber.canonicalKey(conversation.address).lowercase()
         val snippet = conversation.snippet.lowercase()
+        val contactName = conversation.contactName.orEmpty()
         return tokens.all { token ->
             title.contains(token) ||
                 formatted.contains(token) ||
                 raw.contains(token) ||
                 canonical.contains(token) ||
-                snippet.contains(token)
+                snippet.contains(token) ||
+                PinyinSearch.matches(contactName, null, token)
         }
     }
 

@@ -27,6 +27,23 @@ class ContactSearchTest {
     }
 
     @Test
+    fun filterByPinyinInitialsAndSortKeyFullPinyin() {
+        val withSortKey = listOf(
+            ContactItem(name = "张三", number = "13800138000", sortKey = "zhang san"),
+            ContactItem(name = "李四", number = "13900139000", sortKey = "lisi"),
+            ContactItem(name = "王五", number = "13612345678"),
+        )
+        assertEquals(listOf("张三"), ContactSearch.filter(withSortKey, "zs").map { it.name })
+        assertEquals(listOf("张三"), ContactSearch.filter(withSortKey, "zhang").map { it.name })
+        assertEquals(listOf("张三"), ContactSearch.filter(withSortKey, "zhang san").map { it.name })
+        assertEquals(listOf("李四"), ContactSearch.filter(withSortKey, "lisi").map { it.name })
+        assertEquals(listOf("李四"), ContactSearch.filter(withSortKey, "ls").map { it.name })
+        assertEquals(listOf("王五"), ContactSearch.filter(withSortKey, "ww").map { it.name })
+        assertTrue(ContactSearch.filter(withSortKey, "abc").isEmpty())
+        assertEquals(listOf("Alice"), ContactSearch.filter(contacts, "ali").map { it.name })
+    }
+
+    @Test
     fun filterEmptyQueryReturnsAllUpToLimit() {
         assertEquals(4, ContactSearch.filter(contacts, "").size)
         assertEquals(4, ContactSearch.filter(contacts, "  ").size)
@@ -83,6 +100,8 @@ class ContactSearchTest {
         assertTrue(RecipientSuggestions.matching(list, "13800138000").isEmpty())
         assertEquals(listOf("13612345678"), RecipientSuggestions.matching(list, "李").map { it.address })
         assertEquals(listOf("13800138000"), RecipientSuggestions.matching(list, "张").map { it.address })
+        assertEquals(listOf("13800138000"), RecipientSuggestions.matching(list, "zs").map { it.address })
+        assertEquals(listOf("13612345678"), RecipientSuggestions.matching(list, "ls").map { it.address })
         assertEquals(
             listOf("13800138000", "13900139000", "13612345678"),
             RecipientSuggestions.matching(list, "13").map { it.address },

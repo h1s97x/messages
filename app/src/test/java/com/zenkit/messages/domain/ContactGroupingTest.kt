@@ -15,8 +15,10 @@ class ContactGroupingTest {
         assertEquals("Z", ContactGrouping.initial("张三", "zhangsan"))
         assertEquals("A", ContactGrouping.initial("Alice"))
         assertEquals("B", ContactGrouping.initial("Bob", "阿波"))
-        assertEquals("#", ContactGrouping.initial("王五"))
+        assertEquals("W", ContactGrouping.initial("王五"))
+        assertEquals("Z", ContactGrouping.initial("张三"))
         assertEquals("#", ContactGrouping.initial(""))
+        assertEquals("#", ContactGrouping.initial("𠮷"))
     }
 
     @Test
@@ -29,10 +31,10 @@ class ContactGroupingTest {
             ContactItem("张伟", "13500135000", sortKey = "zhangwei"),
         )
         val sections = ContactGrouping.group(contacts)
-        assertEquals(listOf("A", "B", "Z", "#"), sections.map { it.letter })
+        assertEquals(listOf("A", "B", "W", "Z"), sections.map { it.letter })
         assertEquals(listOf("Alice"), sections[0].items.map { it.name })
-        assertEquals(listOf("张三", "张伟"), sections[2].items.map { it.name })
-        assertEquals(listOf("王五"), sections[3].items.map { it.name })
+        assertEquals(listOf("王五"), sections[2].items.map { it.name })
+        assertEquals(listOf("张三", "张伟"), sections[3].items.map { it.name })
         assertEquals(26, ContactGrouping.INDEX_LETTERS.size)
         assertTrue(ContactGrouping.group(emptyList()).isEmpty())
     }
@@ -47,6 +49,23 @@ class ContactGroupingTest {
         assertEquals(listOf("李四"), ContactGrouping.search(contacts, "1390013").map { it.name })
         assertEquals(2, ContactGrouping.search(contacts, "").size)
         assertTrue(ContactGrouping.search(contacts, "不存在").isEmpty())
+        assertEquals(listOf("张三"), ContactGrouping.search(contacts, "zs").map { it.name })
+        assertEquals(listOf("李四"), ContactGrouping.search(contacts, "lisi").map { it.name })
+        assertEquals(listOf("李四"), ContactGrouping.search(contacts, "ls").map { it.name })
+    }
+
+    @Test
+    fun groupPlacesChineseWithoutSortKeyByPinyinInitial() {
+        val contacts = listOf(
+            ContactItem("王五", "13700137000"),
+            ContactItem("张三", "13800138000"),
+            ContactItem("李四", "13900139000"),
+        )
+        val sections = ContactGrouping.group(contacts)
+        assertEquals(listOf("L", "W", "Z"), sections.map { it.letter })
+        assertEquals(listOf("李四"), sections[0].items.map { it.name })
+        assertEquals(listOf("王五"), sections[1].items.map { it.name })
+        assertEquals(listOf("张三"), sections[2].items.map { it.name })
     }
 
     @Test
@@ -72,6 +91,7 @@ class ContactGroupingTest {
             CallLogItem(number = "10086", name = null, date = 2000),
         )
         assertEquals(listOf("张三"), ContactGrouping.searchCalls(calls, "张").map { it.name })
+        assertEquals(listOf("张三"), ContactGrouping.searchCalls(calls, "zs").map { it.name })
         assertEquals(listOf("10086"), ContactGrouping.searchCalls(calls, "10086").map { it.number })
         assertEquals(2, ContactGrouping.searchCalls(calls, " ").size)
 
@@ -80,6 +100,8 @@ class ContactGroupingTest {
             ContactGroupItem(id = 2L, title = "家人", numbers = listOf("13600136000")),
         )
         assertEquals(listOf("家人"), ContactGrouping.searchGroups(groups, "家").map { it.title })
+        assertEquals(listOf("家人"), ContactGrouping.searchGroups(groups, "jr").map { it.title })
+        assertEquals(listOf("同事"), ContactGrouping.searchGroups(groups, "ts").map { it.title })
         assertEquals(listOf("同事"), ContactGrouping.searchGroups(groups, "1390013").map { it.title })
         assertEquals(2, ContactGrouping.searchGroups(groups, "").size)
     }

@@ -60,6 +60,16 @@ class ConversationSearchTest {
     }
 
     @Test
+    fun matchesContactNamePinyinInitials() {
+        assertEquals(listOf("+8613800138000"), titles("zs"))
+        assertEquals(listOf("+8613800138000"), titles("ZS"))
+        assertEquals(listOf("10086"), titles("zgyd"))
+        assertEquals(listOf("10086"), titles("yd"))
+        assertEquals(listOf("+8613800138000"), titles("zs 138"))
+        assertEquals(emptyList(), titles("ls"))
+    }
+
+    @Test
     fun multipleTokensRequireAllMatches() {
         assertEquals(listOf("+8613800138000"), titles("张 138"))
         assertEquals(listOf("+8613800138000"), titles("张 开会"))

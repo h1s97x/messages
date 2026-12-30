@@ -4,6 +4,7 @@ import com.zenkit.messages.domain.classify.MessageClassifier
 import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.model.ContactItem
 import com.zenkit.messages.domain.model.ConversationSummary
+import com.zenkit.messages.domain.search.PinyinSearch
 
 /** 联系人选择与最近收件人联想（纯 Kotlin）。 */
 object ContactSearch {
@@ -17,6 +18,7 @@ object ContactSearch {
         return contacts.asSequence()
             .filter { contact ->
                 contact.name.lowercase().contains(lower) ||
+                    PinyinSearch.matches(contact.name, contact.sortKey, trimmed) ||
                     contact.number.replace(" ", "").replace("-", "").contains(trimmed) ||
                     (digits.isNotEmpty() && PhoneNumber.digits(contact.number).contains(digits))
             }
@@ -72,7 +74,8 @@ object RecipientSuggestions {
             val key = PhoneNumber.canonicalKey(conversation.address).ifEmpty { conversation.address.trim() }
             if (key.isEmpty() || key == queryKey) continue
             val name = conversation.contactName?.trim().orEmpty()
-            val nameMatch = name.isNotEmpty() && name.lowercase().contains(lower)
+            val nameMatch = name.isNotEmpty() &&
+                (name.lowercase().contains(lower) || PinyinSearch.matches(name, null, trimmed))
             val numberMatch = digits.isNotEmpty() &&
                 (PhoneNumber.digits(conversation.address).startsWith(digits) || key.startsWith(queryKey))
             if (!nameMatch && !numberMatch) continue
