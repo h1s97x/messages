@@ -34,6 +34,7 @@ enum class MessagesIconKind {
     Phone,
     Users,
     ChevronRight,
+    Clock,
 }
 
 /** 与 ZenKit 其他应用一致的线性图标，全部用 Canvas 绘制，不依赖图标库。 */
@@ -274,6 +275,12 @@ fun MessagesIcon(
                     lineTo(9.5f * scale, 18.5f * scale)
                 }
                 drawPath(path, color = tint, style = lineStyle)
+            }
+
+            MessagesIconKind.Clock -> {
+                drawCircle(tint, radius = 8f * scale, center = pt(12f, 12f), style = lineStyle)
+                drawLine(tint, pt(12f, 12f), pt(12f, 7.2f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(12f, 12f), pt(15.6f, 13.8f), stroke, StrokeCap.Round)
             }
         }
     }

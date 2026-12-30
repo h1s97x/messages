@@ -1,5 +1,7 @@
 package com.zenkit.messages.ui.screen
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -51,9 +53,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +76,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -86,6 +91,7 @@ import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.model.ConversationSummary
 import com.zenkit.messages.domain.model.SimOption
 import com.zenkit.messages.domain.model.SmsMessage
+import com.zenkit.messages.domain.schedule.SchedulePresets
 import com.zenkit.messages.domain.sms.SmsRules
 import com.zenkit.messages.domain.sms.SmsSegments
 import com.zenkit.messages.domain.time.MessageTime
@@ -99,6 +105,8 @@ import com.zenkit.messages.ui.components.rememberMessagesHaptics
 import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
 import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 @Composable
@@ -114,6 +122,7 @@ fun ChatScreen(
     val haptics = rememberMessagesHaptics()
     val zone = remember { ZoneId.systemDefault() }
     val listState = rememberLazyListState()
+    var showScheduleDialog by remember { mutableStateOf(false) }
 
     val recipients = remember(chat.address) { SmsRules.recipients(chat.address) }
     val historyRecipients = remember(chat.isNew, chat.address, recipientHistory) {
@@ -373,6 +382,7 @@ fun ChatScreen(
             val canSend = !chat.sending &&
                 chat.draft.isNotBlank() &&
                 (!chat.isNew || chat.address.isNotBlank())
+            val canSchedule = canSend
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -419,7 +429,33 @@ fun ChatScreen(
                             .onFocusChanged { inputFocused = it.isFocused },
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
+                val scheduleInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .pressScale(scheduleInteraction, pressedScale = 0.88f)
+                        .clip(CircleShape)
+                        .background(palette.surface)
+                        .border(1.dp, palette.hairline, CircleShape)
+                        .clickable(
+                            interactionSource = scheduleInteraction,
+                            indication = LocalIndication.current,
+                            enabled = canSchedule,
+                        ) {
+                            haptics.tick()
+                            showScheduleDialog = true
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MessagesIcon(
+                        kind = MessagesIconKind.Clock,
+                        contentDescription = "定时发送",
+                        tint = if (canSchedule) palette.text else palette.muted,
+                        strokeWidth = 1.9.dp,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
                 val sendInteraction = remember { MutableInteractionSource() }
                 val sendBackground by animateColorAsState(
                     targetValue = if (canSend || chat.sending) palette.accent else palette.surfaceAlt,
@@ -490,6 +526,137 @@ fun ChatScreen(
             }
         }
     }
+
+    if (showScheduleDialog) {
+        ScheduleSendDialog(
+            onDismiss = { showScheduleDialog = false },
+            onPick = { at ->
+                showScheduleDialog = false
+                viewModel.scheduleCurrentDraft(at)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ScheduleSendDialog(
+    onDismiss: () -> Unit,
+    onPick: (Long) -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val context = LocalContext.current
+    val haptics = rememberMessagesHaptics()
+    val zone = remember { ZoneId.systemDefault() }
+    val now = remember { System.currentTimeMillis() }
+    val presets = remember(now, zone) {
+        listOf(
+            "1 小时后" to SchedulePresets.inOneHour(now),
+            "今晚 20:00" to SchedulePresets.tonight(now, zone),
+            "明天 09:00" to SchedulePresets.tomorrowMorning(now, zone),
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        title = {
+            Text(
+                text = "定时发送",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.text,
+            )
+        },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    text = "到点后自动发送输入框中的短信内容。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(8.dp))
+                presets.forEach { (label, at) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = LocalIndication.current,
+                            ) {
+                                haptics.tick()
+                                onPick(at)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                                color = palette.text,
+                            )
+                            Text(
+                                text = MessageTime.fullLabel(at, zone),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.muted,
+                            )
+                        }
+                        MessagesIcon(
+                            kind = MessagesIconKind.Clock,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = palette.onAccentSoft,
+                            strokeWidth = 1.8.dp,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = LocalIndication.current,
+                        ) {
+                            haptics.tick()
+                            val local = Instant.ofEpochMilli(now).atZone(zone)
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    val date = LocalDate.of(year, month + 1, day)
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            val at = date.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+                                            onPick(at)
+                                        },
+                                        local.hour,
+                                        local.minute,
+                                        true,
+                                    ).show()
+                                },
+                                local.year,
+                                local.monthValue - 1,
+                                local.dayOfMonth,
+                            ).show()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "选择日期与时间…",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                        color = palette.onAccentSoft,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = palette.muted)
+            }
+        },
+    )
 }
 
 @Composable

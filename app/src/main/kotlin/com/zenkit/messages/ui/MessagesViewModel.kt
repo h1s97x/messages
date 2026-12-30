@@ -19,6 +19,8 @@ import com.zenkit.messages.data.ContactPhotoCache
 import com.zenkit.messages.data.LocalRulesStore
 import com.zenkit.messages.data.MessageWriteException
 import com.zenkit.messages.data.MessagesRepository
+import com.zenkit.messages.data.ScheduledSendScheduler
+import com.zenkit.messages.data.ScheduledSendStore
 import com.zenkit.messages.data.SentOverlayCodec
 import com.zenkit.messages.data.SmsSendOutcome
 import com.zenkit.messages.domain.classify.CategoryOverrides
@@ -36,11 +38,14 @@ import com.zenkit.messages.domain.model.SmsDirection
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.rules.AutoDeletePolicy
 import com.zenkit.messages.domain.rules.BlockRules
+import com.zenkit.messages.domain.schedule.ScheduledMessage
+import com.zenkit.messages.domain.schedule.ScheduledSendRules
 import com.zenkit.messages.domain.search.ConversationSearch
 import com.zenkit.messages.domain.settings.MessagesSettings
 import com.zenkit.messages.domain.sms.SendToRequest
 import com.zenkit.messages.domain.sms.SmsRules
 import com.zenkit.messages.domain.sms.VerificationCode
+import com.zenkit.messages.domain.time.MessageTime
 import com.zenkit.messages.domain.trash.DeletedSms
 import com.zenkit.messages.domain.trash.RecentlyDeletedCodec
 import com.zenkit.messages.domain.trash.RecentlyDeletedRules
@@ -60,6 +65,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 import java.util.UUID
 
 class MessagesViewModel(
@@ -69,6 +75,7 @@ class MessagesViewModel(
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val rulesStore = LocalRulesStore(appContext)
+    private val scheduledStore = ScheduledSendStore(appContext)
     private val pinnedKeys = HashSet<String>()
     private val _state = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = _state.asStateFlow()
@@ -116,11 +123,14 @@ class MessagesViewModel(
         val rawTrash = RecentlyDeletedCodec.decode(prefs.getString(LocalRulesStore.KEY_TRASH, null))
         val trash = RecentlyDeletedRules.purgeExpired(rawTrash, System.currentTimeMillis())
         if (trash.size != rawTrash.size) persistTrash(trash)
+        runCatching { ScheduledSendScheduler.rescheduleAll(appContext) }
+        val scheduled = ScheduledSendRules.upcoming(scheduledStore.load(), System.currentTimeMillis())
         _state.update {
             it.copy(
                 pinnedKeys = pinnedKeys.toSet(),
                 isDefaultSms = MessagesPermissions.isDefaultSmsApp(appContext),
                 settings = settings,
+                scheduledMessages = scheduled,
                 categoryOverrides = overrides,
                 trash = trash,
             )
@@ -1429,6 +1439,52 @@ class MessagesViewModel(
                 _events.tryEmit(MessagesEvent.Message(errorMessage(e, "发送失败，请稍后重试")))
             }
         }
+    }
+
+    /** 把当前会话输入框内容加入定时发送队列，由 AlarmManager 到点触发。 */
+    fun scheduleCurrentDraft(scheduledAt: Long) {
+        val chat = _state.value.chat ?: return
+        if (chat.sending) return
+        val address = chat.address.trim()
+        val body = chat.draft.trim()
+        val now = System.currentTimeMillis()
+        val pending = scheduledStore.load()
+        val error = ScheduledSendRules.validate(
+            address = address,
+            body = body,
+            scheduledAt = scheduledAt,
+            now = now,
+            pendingCount = ScheduledSendRules.upcoming(pending, now).size,
+        )
+        if (error != null) {
+            _events.tryEmit(MessagesEvent.Message(error))
+            return
+        }
+        val message = ScheduledMessage(
+            id = UUID.randomUUID().toString(),
+            address = address,
+            body = body,
+            scheduledAt = scheduledAt,
+            subscriptionId = selectedSubscription(),
+        )
+        val updated = pending + message
+        scheduledStore.save(updated)
+        ScheduledSendScheduler.schedule(appContext, message)
+        _state.update { it.copy(scheduledMessages = ScheduledSendRules.upcoming(updated, now)) }
+        onDraftChange("")
+        val label = MessageTime.fullLabel(scheduledAt, ZoneId.systemDefault())
+        _events.tryEmit(MessagesEvent.Message("已定时发送：$label"))
+    }
+
+    /** 取消一条尚未发送的定时短信并撤销闹钟。 */
+    fun cancelScheduledMessage(id: String) {
+        val updated = scheduledStore.load().filterNot { it.id == id }
+        scheduledStore.save(updated)
+        ScheduledSendScheduler.cancel(appContext, id)
+        _state.update {
+            it.copy(scheduledMessages = ScheduledSendRules.upcoming(updated, System.currentTimeMillis()))
+        }
+        _events.tryEmit(MessagesEvent.Message("已取消定时短信"))
     }
 
     private fun clearDraftFor(recipient: String, originalAddress: String) {

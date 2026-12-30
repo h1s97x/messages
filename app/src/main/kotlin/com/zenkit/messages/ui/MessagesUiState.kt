@@ -11,6 +11,7 @@ import com.zenkit.messages.domain.model.MessageSearchHit
 import com.zenkit.messages.domain.model.SimOption
 import com.zenkit.messages.domain.model.SmsMessage
 import com.zenkit.messages.domain.rules.BlockReason
+import com.zenkit.messages.domain.schedule.ScheduledMessage
 import com.zenkit.messages.domain.settings.MessagesSettings
 import com.zenkit.messages.domain.trash.DeletedSms
 
@@ -93,6 +94,8 @@ data class MessagesUiState(
     val simOptions: List<SimOption> = emptyList(),
     val selectedSimId: Int? = null,
     val settings: MessagesSettings = MessagesSettings(),
+    /** 尚未到点的定时短信，按发送时间升序。 */
+    val scheduledMessages: List<ScheduledMessage> = emptyList(),
     val categoryOverrides: CategoryOverrides = CategoryOverrides(),
     val trash: List<DeletedSms> = emptyList(),
     val contactPickerOpen: Boolean = false,

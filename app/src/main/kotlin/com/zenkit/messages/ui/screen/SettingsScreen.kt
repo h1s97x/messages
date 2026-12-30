@@ -46,8 +46,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zenkit.messages.domain.format.PhoneNumber
 import com.zenkit.messages.domain.rules.AutoDeletePolicy
+import com.zenkit.messages.domain.schedule.ScheduledMessage
 import com.zenkit.messages.domain.settings.MessagesSettings
+import com.zenkit.messages.domain.sms.SmsRules
+import com.zenkit.messages.domain.time.MessageTime
 import com.zenkit.messages.permissions.MessagesPermissions
 import com.zenkit.messages.ui.MessagesUiState
 import com.zenkit.messages.ui.MessagesViewModel
@@ -57,8 +61,9 @@ import com.zenkit.messages.ui.components.pressScale
 import com.zenkit.messages.ui.components.rememberMessagesHaptics
 import com.zenkit.messages.ui.theme.LocalMessagesPalette
 import com.zenkit.messages.ui.theme.MessagesShapes
+import java.time.ZoneId
 
-private enum class SettingsPage { MAIN, AUTO_DELETE, BLOCK_RULES, ABOUT }
+private enum class SettingsPage { MAIN, AUTO_DELETE, BLOCK_RULES, SCHEDULED, ABOUT }
 
 @Composable
 fun SettingsScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
@@ -72,6 +77,7 @@ fun SettingsScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
             viewModel = viewModel,
             onOpenAutoDelete = { page = SettingsPage.AUTO_DELETE },
             onOpenBlockRules = { page = SettingsPage.BLOCK_RULES },
+            onOpenScheduled = { page = SettingsPage.SCHEDULED },
             onOpenAbout = { page = SettingsPage.ABOUT },
         )
 
@@ -88,6 +94,12 @@ fun SettingsScreen(state: MessagesUiState, viewModel: MessagesViewModel) {
             onBack = { page = SettingsPage.MAIN },
         )
 
+        SettingsPage.SCHEDULED -> ScheduledPage(
+            state = state,
+            viewModel = viewModel,
+            onBack = { page = SettingsPage.MAIN },
+        )
+
         SettingsPage.ABOUT -> AboutPage(onBack = { page = SettingsPage.MAIN })
     }
 }
@@ -98,6 +110,7 @@ private fun SettingsMain(
     viewModel: MessagesViewModel,
     onOpenAutoDelete: () -> Unit,
     onOpenBlockRules: () -> Unit,
+    onOpenScheduled: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
     val palette = LocalMessagesPalette.current
@@ -175,6 +188,25 @@ private fun SettingsMain(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
+        }
+
+        SettingsSectionTitle("定时发送")
+        SettingsCard {
+            val zone = remember { ZoneId.systemDefault() }
+            val next = state.scheduledMessages.firstOrNull()
+            SettingLinkRow(
+                title = "定时短信",
+                subtitle = if (next == null) {
+                    "在聊天输入框旁点击时钟图标选择发送时间"
+                } else {
+                    "${state.scheduledMessages.size} 条待发送 · 到点自动发送"
+                },
+                trailing = next?.let { MessageTime.listLabel(it.scheduledAt, System.currentTimeMillis(), zone) },
+                onClick = {
+                    haptics.tick()
+                    onOpenScheduled()
+                },
+            )
         }
 
         SettingsSectionTitle("拦截规则")
@@ -570,6 +602,120 @@ private fun SettingsEmptyHint(text: String) {
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp),
     )
+}
+
+@Composable
+private fun ScheduledPage(
+    state: MessagesUiState,
+    viewModel: MessagesViewModel,
+    onBack: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    val zone = remember { ZoneId.systemDefault() }
+    val now = remember(state.scheduledMessages) { System.currentTimeMillis() }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 40.dp),
+    ) {
+        ZenTopBar(
+            title = "定时短信",
+            subtitle = if (state.scheduledMessages.isEmpty()) "暂无待发送" else "${state.scheduledMessages.size} 条待发送",
+            onBack = onBack,
+        )
+        SettingsNote(
+            "定时短信通过系统闹钟触发发送；重启后会重新排程，但省电策略或精确闹钟权限可能导致延迟，请勿用于准点送达的关键场景。",
+        )
+        if (state.scheduledMessages.isEmpty()) {
+            SettingsCard {
+                SettingsEmptyHint("暂无待发送的定时短信。在聊天输入框中输入内容后，点击时钟图标即可选择发送时间。")
+            }
+        } else {
+            SettingsCard {
+                state.scheduledMessages.forEachIndexed { index, item ->
+                    if (index > 0) RowDivider()
+                    ScheduledMessageRow(
+                        item = item,
+                        title = scheduledTitle(item, state),
+                        timeLabel = MessageTime.fullLabel(item.scheduledAt, zone),
+                        remainLabel = MessageTime.listLabel(item.scheduledAt, now, zone),
+                        onCancel = { viewModel.cancelScheduledMessage(item.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun scheduledTitle(item: ScheduledMessage, state: MessagesUiState): String {
+    val key = PhoneNumber.canonicalKey(item.address)
+    val name = state.conversations.firstOrNull { PhoneNumber.canonicalKey(it.address) == key }?.contactName
+    if (!name.isNullOrBlank()) return name
+    return if (SmsRules.recipients(item.address).size > 1) {
+        "${SmsRules.recipients(item.address).size} 个收件人"
+    } else {
+        PhoneNumber.display(item.address)
+    }
+}
+
+@Composable
+private fun ScheduledMessageRow(
+    item: ScheduledMessage,
+    title: String,
+    timeLabel: String,
+    remainLabel: String,
+    onCancel: () -> Unit,
+) {
+    val palette = LocalMessagesPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    color = palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = remainLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                    color = palette.onAccentSoft,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = item.body,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                color = palette.muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "发送时间 $timeLabel",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.muted,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        SmallPill(
+            label = "取消定时",
+            container = palette.surfaceAlt,
+            content = palette.danger,
+            onClick = onCancel,
+        )
+    }
 }
 
 @Composable
