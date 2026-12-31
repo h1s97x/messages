@@ -41,6 +41,29 @@ Android 原生短信应用，简体中文界面，直接读写系统短信库。
 
 构建产物位于 `app/build/outputs/apk/debug/app-debug.apk`，可通过 `adb install` 安装。单元测试使用 `./gradlew :app:testDebugUnitTest`。
 
+## CI 与覆盖率
+
+- **持续集成**：CNB 通过 `.cnb.yml` 与 `ci/android.Dockerfile`（JDK 17 + Android SDK 36）运行流水线，并挂载 `gradle:/root/.gradle:copy-on-write` 缓存：
+  - 推送 `main`：`build-and-test` 运行 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:ktlintCheck`、`:app:koverXmlReportDebug`、`:app:koverVerifyDebug`；同一推送还会由 `sync-to-github` 同步到 GitHub 同名仓库。
+  - Pull Request 到 `main`：`pull-request-check` 运行同样的测试、构建、ktlint 与覆盖率检查；不引用密钥、不同步 GitHub。
+- **覆盖率**：使用 Kover Gradle 插件 `0.9.11`（Apache-2.0），仅统计 `:app` debug 变体的本地 JVM 单元测试（33 个测试文件 / 173 项测试），不包含 `androidTest` / 真机插桩测试；统计范围包含 Compose UI、`BuildConfig` 等。
+- **最低门槛**：`app/build.gradle.kts` 的 Kover 验证规则要求 debug 变体行覆盖率（LINE）不低于 **13%**（`minBound(13)`），低于门槛时 `koverVerifyDebug` 失败并阻断流水线；门槛按当前 18.47% 基线留约 5 个百分点余量设置。
+- **当前基线（2027-01-01，0.0.6）**：行 18.47%（1695 / 9176）、指令 15.03%（13554 / 90179）、分支 27.10%（1466 / 5409）、方法 28.14%（273 / 970）、类 41.51%（88 / 212）。
+- **本地执行**：
+
+  ```bash
+  # 单测、构建、ktlint 与覆盖率门槛一次跑完
+  ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck \
+    :app:koverXmlReportDebug :app:koverVerifyDebug
+
+  # 离线 / 使用本地 zenkit-common 源码
+  ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck \
+    :app:koverXmlReportDebug :app:koverVerifyDebug \
+    -PzenkitCommonPath=<zenkit-common 路径>
+  ```
+
+  覆盖率报告位于 `app/build/reports/kover/reportDebug.xml` 与 `app/build/reports/kover/htmlDebug/index.html`（生成 HTML 需执行 `:app:koverHtmlReportDebug`）；详细基线见 `docs/ENGINEERING.md`。
+
 ## 权限与隐私
 
 | 权限 | 用途 |

@@ -2,6 +2,12 @@
 
 按约定，做不完或降级的功能都如实记录在这里，不假装做完。
 
+## 0.0.6（CI 与覆盖率铺设）
+
+- **已完成**：CNB `.cnb.yml` 增加 `main.pull_request` 的 `pull-request-check`，与 `main.push` 的 `build-and-test` 均运行 `testDebugUnitTest`、`assembleDebug`、`ktlintCheck`、`koverXmlReportDebug`、`koverVerifyDebug`；`sync-to-github` 仍只在 `main.push` 执行，PR 作业不引用密钥。`app/build.gradle.kts` 增加 Kover debug 变体验证规则（行覆盖率最低 13%，按当前 18.47% 基线留约 5 个百分点余量）；README 增加「CI 与覆盖率」章节，`docs/ENGINEERING.md` 更新到当前基线。
+- **静态验证**：JVM 单测 173 个全过（33 个测试文件），`:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:ktlintCheck`、`:app:koverXmlReportDebug`、`:app:koverVerifyDebug` 均通过；覆盖率（debug 变体，JVM 单测）：行 18.47%（1695 / 9176）、指令 15.03%（13554 / 90179）、分支 27.10%（1466 / 5409）、方法 28.14%（273 / 970）、类 41.51%（88 / 212）；版本号 `0.0.6`（`VERSION_CODE=6`），未申请 `INTERNET` 权限，未引入新运行时依赖或第三方 SDK。
+- **未验证**：CNB 远端的 `main.push` 构建、`pull_request` 触发、Docker 构建 / Gradle 缓存与 GitHub 同步未在本机实测，仅验证了 `.cnb.yml` YAML 结构与本地等效 Gradle 命令。
+
 ## P0 后续优先
 
 - [x] **成为默认短信应用（代码已接入，未上机核对）**
@@ -19,7 +25,7 @@
   - 剩余：未在桌面 / 圆形、圆角、水滴遮罩下截图目视核对新图标（仅打包与资源引用检查通过）；v2 资产未提供 monochrome 层，未接入 API 33+ 主题图标。
 - [ ] **发布签名与 release 构建**
   - 当前仅有 debug 构建（AGP 默认 debug 签名）；发布签名配置（keystore、`signingConfigs`、release 构建验证）待统一处理。
-  - 远端仓库 `origin` 已配置、CI 配置 `.cnb.yml` 已存在；0.0.2 起本地提交通过 HTTPS 推送至 CNB，0.0.3、0.0.4 同样已推送并用 `git ls-remote` 核对远端 `main` 与本地 `HEAD` 一致，0.0.5 按同样流程推送并核对。
+  - 远端仓库 `origin` 已配置、CI 配置 `.cnb.yml` 已存在；0.0.2 起本地提交通过 HTTPS 推送至 CNB，0.0.3、0.0.4、0.0.5 同样已推送并用 `git ls-remote` 核对远端 `main` 与本地 `HEAD` 一致，0.0.6 按同样流程推送并核对。
 
 ## 功能缺口
 
@@ -116,6 +122,6 @@
 ## 工程与发布
 
 - [ ] 发布签名配置（keystore、`signingConfigs`、release 构建验证）。
-- [x] 远端仓库与 CI 配置（`origin`、`.cnb.yml` 已存在；0.0.2 起本地提交通过 HTTPS 推送至 CNB）。
-- [x] 版本号独立提交（`chore(release): 统一版本号为 0.0.1`；`chore(release): 版本号升级为 0.0.2`；`chore(release): 版本号升级为 0.0.3`；`chore(release): 版本号升级为 0.0.4`；`chore(release): 版本号升级为 0.0.5`）。
+- [x] 远端仓库与 CI 配置（`origin`、`.cnb.yml` 已存在；0.0.2 起本地提交通过 HTTPS 推送至 CNB；0.0.6 起 `main.push` 与 `main.pull_request` 均运行单测、构建、ktlint、Kover XML 报告与 13% 行覆盖率门槛校验，`sync-to-github` 仍仅在 `main.push` 执行）。
+- [x] 版本号独立提交（`chore(release): 统一版本号为 0.0.1`；`chore(release): 版本号升级为 0.0.2`；`chore(release): 版本号升级为 0.0.3`；`chore(release): 版本号升级为 0.0.4`；`chore(release): 版本号升级为 0.0.5`；`chore(release): 版本号升级为 0.0.6`）。
 - [ ] 将可复用能力下沉到 `zenkit-common`（本次未修改共享库）：语义色板（`surfaceAlt` / `accentSoft` / `danger` / `shimmer` 等）、`pressScale` / `Reveal` / 触感封装、底部操作面板与确认弹窗等公共组件可在出现复用时再统一。
